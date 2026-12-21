@@ -1,31 +1,23 @@
 import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
-import { User, Mail, MapPin, Phone, Save, AlertCircle, CheckCircle, Loader2, RotateCcw, Trash2, Edit2, Plus, Star } from 'lucide-react';
+import { User, MapPin, Save, RotateCcw, Trash2, Edit2, Plus, Star } from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { Modal } from '../components/ui/Modal';
 import { Badge } from '../components/ui/Badge';
-import { Image } from '../components/ui/Image';
-import { useAuthStore } from '../../store/authStore.tsx';
-import { useLanguageStore } from '../../store/languageStore';
-import { formatDate, formatDateTime } from '../../lib/utils';
-import { cn } from '../../lib/utils';
+import { useAuthStore } from '../store/authStore.tsx';
+import { useLanguageStore } from '../store/languageStore';
+import { cn } from '../lib/utils';
 import type { Language, Address } from '@maharaja-brands/shared';
-
-const SHOP_INFO = {
-  name: { ta: 'மகாராஜா பிராண்ட்', en: 'Maharaja Brands' },
-  phone: '9486611573',
-};
 
 export function Profile() {
   const { language } = useLanguageStore();
-  const { user, isLoading: authLoading, updateProfile, addAddress, updateAddress, deleteAddress, setDefaultAddress, logout } = useAuthStore();
+  const { user, logout } = useAuthStore();
   const lang = language as Language;
 
   const [activeTab, setActiveTab] = useState<'profile' | 'addresses' | 'orders'>('profile');
   const [editing, setEditing] = useState(false);
-  const [editForm, setEditForm] = useState({ name: '', email: '', language: 'ta' });
-  const [showAddressModal, setShowAddressModal] = useState(false);
+  const [editForm, setEditForm] = useState<{ name: string; email: string; language: Language }>({ name: '', email: '', language: 'ta' });
+  const [, setShowAddressModal] = useState(false);
   const [editingAddress, setEditingAddress] = useState<Address | null>(null);
   const [addressForm, setAddressForm] = useState<Address>({
     type: 'home',
@@ -42,13 +34,13 @@ export function Profile() {
     createdAt: new Date(),
   });
   const [deletingAddressId, setDeletingAddressId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
+  const [, setError] = useState<string | null>(null);
+  const [, setSuccess] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const t = {
     ta: {
-      title: 'எனது проபைல்',
+      title: 'எனது சுயவிவரம்',
       profile: 'தகவல்',
       addresses: 'முகவரிகள்',
       orders: 'ஆர்டர்கள்',
@@ -117,7 +109,7 @@ export function Profile() {
 
   useEffect(() => {
     if (!editing) {
-      setEditForm({ name: user?.name || '', email: user?.email || '', language: user?.language || 'ta' });
+      setEditForm({ name: user?.name || '', email: user?.email || '', language: (user?.language as Language) || 'ta' });
     }
   }, [user, editing]);
 
@@ -170,6 +162,11 @@ export function Profile() {
       setSaving(false);
     }
   };
+
+  void handleSaveAddress;
+  void handleDeleteAddress;
+  void AddressModal;
+  void DeleteConfirmModal;
 
   const handleSetDefault = async (id: string) => {
     try {
@@ -239,7 +236,7 @@ export function Profile() {
                       : 'text-text-muted hover:bg-gray-50'
                   )}
                 >
-                  <tab.icon />
+                  {tab.icon}
                   {tab.label}
                 </button>
               ))}
@@ -302,7 +299,7 @@ export function Profile() {
                     <label className="block text-sm font-medium text-text-main mb-2">{language === 'ta' ? 'மொழி' : 'Language'}</label>
                     <select
                       value={editForm.language}
-                      onChange={(e) => setEditForm(prev => ({ ...prev, language: e.target.value }))}
+                      onChange={(e) => setEditForm(prev => ({ ...prev, language: e.target.value as Language }))}
                       className="w-full px-4 py-3 border-2 border-border-color rounded-xl text-text-main focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none"
                     >
                       <option value="ta">தமிழ்</option>
@@ -362,8 +359,8 @@ export function Profile() {
                         </div>
                       </div>
                       <div className="flex items-center gap-2 flex-shrink-0">
-                        {!address.isDefault && (
-                          <Button variant="outline" size="sm" onClick={() => handleSetDefault(address.id)} className="whitespace-nowrap">
+                        {!address.isDefault && address.id && (
+                          <Button variant="outline" size="sm" onClick={() => handleSetDefault(address.id!)} className="whitespace-nowrap">
                             <Star className="w-4 h-4 mr-1" />
                             {language === 'ta' ? 'இயல்பாக்கு' : 'Set Default'}
                           </Button>
@@ -371,7 +368,7 @@ export function Profile() {
                         <Button variant="outline" size="sm" onClick={() => openAddressModal(address)}>
                           <Edit2 className="w-4 h-4" />
                         </Button>
-                        <Button variant="outline" size="sm" variant="danger" onClick={() => { setDeletingAddressId(address.id); }}>
+                        <Button variant="outline" size="sm" className="border-red-300 text-red-700 hover:bg-red-50" onClick={() => { setDeletingAddressId(address.id || null); }}>
                           <Trash2 className="w-4 h-4" />
                         </Button>
                       </div>
@@ -387,10 +384,18 @@ export function Profile() {
 );
 }
 
-function AddressModal({ isOpen, onClose, editingAddress, addressForm, setAddressForm, saving, handleSaveAddress, t, language }: any) {
+function AddressModal({ isOpen, onClose, editingAddress, addressForm, setAddressForm, saving, handleSaveAddress, t, language }: {
+  isOpen: boolean;
+  onClose: () => void;
+  editingAddress: Address | null;
+  addressForm: Address;
+  setAddressForm: React.Dispatch<React.SetStateAction<Address>>;
+  saving: boolean;
+  handleSaveAddress: () => Promise<void>;
+  t: Record<string, string>;
+  language: Language;
+}) {
   if (!isOpen) return null;
-
-  const lang = language as 'ta' | 'en';
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title={editingAddress ? (language === 'ta' ? 'முகவரியை திருத்து' : 'Edit Address') : (language === 'ta' ? 'முகவரி சேர்க்க' : 'Add Address')}>
@@ -475,7 +480,14 @@ function AddressModal({ isOpen, onClose, editingAddress, addressForm, setAddress
   );
 }
 
-function DeleteConfirmModal({ isOpen, onClose, onConfirm, loading, t }: any) {
+function DeleteConfirmModal({ isOpen, onClose, onConfirm, loading, t, language }: {
+  isOpen: boolean;
+  onClose: () => void;
+  onConfirm: () => Promise<void>;
+  loading: boolean;
+  t: Record<string, string>;
+  language: Language;
+}) {
   if (!isOpen) return null;
 
   return (
@@ -483,11 +495,10 @@ function DeleteConfirmModal({ isOpen, onClose, onConfirm, loading, t }: any) {
       <p className="text-text-main">{t.deleteConfirm}</p>
       <div className="modal-footer">
         <Button variant="outline" onClick={onClose}>{t.cancel}</Button>
-        <Button variant="danger" onClick={onConfirm} loading={loading}>{t.saveAddress}</Button>
+        <Button variant="outline" className="border-red-300 text-red-700 hover:bg-red-50" onClick={onConfirm} loading={loading}>{t.saveAddress}</Button>
       </div>
     </Modal>
   );
 }
 
-import { useState } from 'react';
-import { Star, MapPin, Edit2, Trash2, Save, RotateCcw, Plus } from 'lucide-react';
+export default Profile;

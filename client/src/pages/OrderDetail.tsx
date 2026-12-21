@@ -1,19 +1,18 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { ArrowLeft, Clock, Truck, MapPin, Phone, Mail, CreditCard, CheckCircle, AlertCircle, RotateCcw, ChevronRight } from 'lucide-react';
+import { ArrowLeft, Clock, Truck, MapPin, CheckCircle, AlertCircle, RotateCcw } from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { Image } from '../components/ui/Image';
-import { orderService } from '../../services/orderService';
-import { useAuthStore } from '../../store/authStore.tsx';
-import { useLanguageStore } from '../../store/languageStore';
-import { formatCurrency, formatDate, formatDateTime, getOrderStatusLabel, getOrderStatusColor } from '../../lib/utils';
-import { cn } from '../../lib/utils';
+import { orderService } from '../services/orderService';
+import { useLanguageStore } from '../store/languageStore';
+import { formatCurrency, formatDateTime, getOrderStatusLabel, getOrderStatusColor } from '../lib/utils';
+import { cn } from '../lib/utils';
 import type { Order, OrderStatus, Language } from '@maharaja-brands/shared';
 
 const STATUS_TIMELINE: { status: OrderStatus; label: { ta: string; en: string }; icon: React.ReactNode }[] = [
   { status: 'pending', label: { ta: 'ஆர்டர் வைக்கப்பட்டது', en: 'Order Placed' }, icon: <CheckCircle className="w-5 h-5" /> },
-  { status: 'payment_pending', label: { ta: 'கட்டணம் 대기中', en: 'Payment Pending' }, icon: <Clock className="w-5 h-5" /> },
+  { status: 'payment_pending', label: { ta: 'கட்டணம் நிலுவையில்', en: 'Payment Pending' }, icon: <Clock className="w-5 h-5" /> },
   { status: 'payment_verified', label: { ta: 'கட்டணம் சரிபார்க்கப்பட்டது', en: 'Payment Verified' }, icon: <CheckCircle className="w-5 h-5" /> },
   { status: 'customer_contacted', label: { ta: 'வாடிக்கையாளர் தொடர்பு கொள்ளப்பட்டது', en: 'Customer Contacted' }, icon: <Clock className="w-5 h-5" /> },
   { status: 'address_verified', label: { ta: 'முகவரி சரிபார்க்கப்பட்டது', en: 'Address Verified' }, icon: <MapPin className="w-5 h-5" /> },
@@ -31,12 +30,14 @@ export function OrderDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { language } = useLanguageStore();
-  const { isAuthenticated } = useAuthStore();
   const lang = language as Language;
 
   const [order, setOrder] = useState<Order | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [modMessage, setModMessage] = useState('');
+  const [modSubmitting, setModSubmitting] = useState(false);
+  const [modFeedback, setModFeedback] = useState<string | null>(null);
 
   useEffect(() => {
     const fetchOrder = async () => {
@@ -105,13 +106,6 @@ export function OrderDetail() {
       backToOrders: 'ஆர்டர்களுக்குத் திரும்பு',
       delivery: 'டெலிவரி',
       pickup: 'கடை எடுப்பு',
-      paymentMethod: 'கட்டண முறை',
-      deliveryAddress: 'டெலிவரி முகவரி',
-      pickupAddress: 'கடை எடுப்பு முகவரி',
-      items: 'பொருட்கள்',
-      subtotal: 'பொருட்களின் மொத்தம்',
-      delivery: 'டெலிவரி',
-      total: 'மொத்தம்',
     },
     en: {
       orderDetails: 'Order Details',
@@ -131,13 +125,6 @@ export function OrderDetail() {
       backToOrders: 'Back to Orders',
       delivery: 'Delivery',
       pickup: 'Store Pickup',
-      paymentMethod: 'Payment Method',
-      deliveryAddress: 'Delivery Address',
-      pickupAddress: 'Pickup Address',
-      items: 'Items',
-      subtotal: 'Subtotal',
-      delivery: 'Delivery',
-      total: 'Total',
     },
   }[lang];
 
@@ -152,9 +139,30 @@ export function OrderDetail() {
   };
 
   const isCancellable = ['pending', 'payment_pending', 'confirmed', 'preparing'].includes(order.status);
+  const canRequestMod = !['dispatched', 'out_for_delivery', 'delivered', 'completed', 'cancelled', 'refunded'].includes(order.status);
+  const modRequests = ((order as unknown as { modificationRequests?: Array<{ _id?: string; message: string; status: string; resolutionNote?: string; requestedAt: string }> }).modificationRequests) || [];
+
+  const handleRequestModification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (modMessage.trim().length < 3 || modSubmitting) return;
+    setModSubmitting(true);
+    setModFeedback(null);
+    try {
+      const updated = await orderService.requestModification(order.id, modMessage.trim());
+      setOrder(updated);
+      setModMessage('');
+      setModFeedback(language === 'ta' ? 'மாற்றக் கோரிக்கை அனுப்பப்பட்டது.' : 'Modification request submitted.');
+    } catch {
+      setModFeedback(language === 'ta' ? 'கோரிக்கையை அனுப்ப முடியவில்லை.' : 'Failed to submit modification request.');
+    } finally {
+      setModSubmitting(false);
+    }
+  };
 
   const statusColor = getOrderStatusColor(order.status);
   const statusLabel = getOrderStatusLabel(order.status, lang);
+  void statusColor;
+  void statusLabel;
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -326,12 +334,52 @@ export function OrderDetail() {
 
           {isCancellable && (
             <div className="mt-6 text-center">
-              <Button variant="outline" onClick={handleCancel} className="w-full sm:w-auto" variant="danger">
+              <Button variant="outline" onClick={handleCancel} className="w-full sm:w-auto border-red-300 text-red-700 hover:bg-red-50">
                 <RotateCcw className="w-5 h-5 mr-1" />
                 {t.cancelOrder}
               </Button>
             </div>
           )}
+
+          {/* Customer Order Modification Requests (FR-CHANGE-002..005) */}
+          <div className="card p-6 mt-6">
+            <h3 className="text-lg font-bold text-primary mb-3">
+              {language === 'ta' ? 'ஆர்டர் மாற்றக் கோரிக்கைகள்' : 'Order Modification Requests'}
+            </h3>
+            {modRequests.length > 0 && (
+              <div className="space-y-3 mb-4">
+                {modRequests.map((r, idx) => (
+                  <div key={r._id || idx} className="p-3 rounded-lg border border-border-color bg-gray-50 text-sm">
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <Badge variant={r.status === 'approved' ? 'success' : r.status === 'rejected' ? 'danger' : 'warning'}>
+                        {r.status}
+                      </Badge>
+                      <span className="text-xs text-text-muted">{formatDateTime(r.requestedAt)}</span>
+                    </div>
+                    <p className="text-text-main">{r.message}</p>
+                    {r.resolutionNote && (
+                      <p className="text-xs text-text-muted mt-1">{language === 'ta' ? 'குறிப்பு:' : 'Note:'} {r.resolutionNote}</p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+            {canRequestMod && (
+              <form onSubmit={handleRequestModification} className="space-y-3">
+                <textarea
+                  value={modMessage}
+                  onChange={(e) => setModMessage(e.target.value)}
+                  rows={2}
+                  placeholder={language === 'ta' ? 'அளவு அல்லது பேக்கிங் மாற்றம் கேட்கவும்...' : 'Request a quantity or packaging change...'}
+                  className="w-full rounded-lg border border-border-color px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+                {modFeedback && <p className="text-sm text-primary">{modFeedback}</p>}
+                <Button type="submit" variant="outline" size="sm" loading={modSubmitting} disabled={modMessage.trim().length < 3}>
+                  {language === 'ta' ? 'கோரிக்கை அனுப்பு' : 'Submit Modification Request'}
+                </Button>
+              </form>
+            )}
+          </div>
 
           <div className="mt-6 text-center">
             <Link to="/orders" className="btn btn-outline">
@@ -410,6 +458,3 @@ function OrderDetailSkeleton() {
     </div>
   );
 }
-
-import { ChevronRight } from 'lucide-react';
-import { ArrowLeft } from 'lucide-react';

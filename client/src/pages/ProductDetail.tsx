@@ -1,51 +1,30 @@
 import { useState, useEffect, Fragment } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { ChevronLeft, ChevronRight, Star, Shield, Truck, Leaf, Share2, Heart, AlertCircle } from 'lucide-react';
+import { ArrowLeft, Shield, Truck, Leaf, Share2, Heart, AlertCircle } from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import { Image } from '../components/ui/Image';
 import { Badge } from '../components/ui/Badge';
 import { QuantitySelector } from '../components/ui/QuantitySelector';
-import { Modal } from '../components/ui/Modal';
-import { productService } from '../../services/productService';
-import { useCartStore } from '../../store/cartStore.tsx';
-import { useAuthStore } from '../../store/authStore.tsx';
-import { useLanguageStore } from '../../store/languageStore';
-import { formatCurrency, formatMoney } from '../../lib/utils';
-import { ProductCard } from '../components/products/ProductCard';
-import { cn } from '../../lib/utils';
-import type { Product, ProductVariant, Language } from '@maharaja-brands/shared';
-
-const STATUS_TIMELINE: { status: string; label: { ta: string; en: string }; icon: React.ReactNode }[] = [
-  { status: 'pending', label: { ta: 'ஆர்டர் வைக்கப்பட்டது', en: 'Order Placed' }, icon: <CheckCircle className="w-5 h-5" /> },
-  { status: 'payment_pending', label: { ta: 'கட்டணம் 대기中', en: 'Payment Pending' }, icon: <Clock className="w-5 h-5" /> },
-  { status: 'payment_verified', label: { ta: 'கட்டணம் சரிபார்க்கப்பட்டது', en: 'Payment Verified' }, icon: <CheckCircle className="w-5 h-5" /> },
-  { status: 'customer_contacted', label: { ta: 'வாடிக்கையாளர் தொடர்பு கொள்ளப்பட்டது', en: 'Customer Contacted' }, icon: <Clock className="w-5 h-5" /> },
-  { status: 'address_verified', label: { ta: 'முகவரி சரிபார்க்கப்பட்டது', en: 'Address Verified' }, icon: <MapPin className="w-5 h-5" /> },
-  { status: 'confirmed', label: { ta: 'உறுதி செய்யப்பட்டது', en: 'Confirmed' }, icon: <CheckCircle className="w-5 h-5" /> },
-  { status: 'preparing', label: { ta: 'தயாராகுகிறது', en: 'Preparing' }, icon: <Clock className="w-5 h-5" /> },
-  { status: 'ready_for_dispatch', label: { ta: 'அனுப்பத்திற்கு தயார்', en: 'Ready for Dispatch' }, icon: <Truck className="w-5 h-5" /> },
-  { status: 'dispatched', label: { ta: 'அனுப்பப்பட்டது', en: 'Dispatched' }, icon: <Truck className="w-5 h-5" /> },
-  { status: 'out_for_delivery', label: { ta: 'விநியோகத்தில்', en: 'Out for Delivery' }, icon: <Truck className="w-5 h-5" /> },
-  { status: 'delivered', label: { ta: 'வசதி செய்யப்பட்டது', en: 'Delivered' }, icon: <CheckCircle className="w-5 h-5" /> },
-  { status: 'completed', label: { ta: 'முடிந்தது', en: 'Completed' }, icon: <CheckCircle className="w-5 h-5" /> },
-  { status: 'cancelled', label: { ta: 'ரத்து செய்யப்பட்டது', en: 'Cancelled' }, icon: <AlertCircle className="w-5 h-5" /> },
-];
+import { productService } from '../services/productService';
+import { useCartStore } from '../store/cartStore.tsx';
+import { useAuthStore } from '../store/authStore.tsx';
+import { useLanguageStore } from '../store/languageStore';
+import { formatCurrency, formatMoney } from '../lib/utils';
+import { cn } from '../lib/utils';
+import type { Product, ProductVariant } from '@maharaja-brands/shared';
 
 export function ProductDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { language } = useLanguageStore();
-  const { addToCart } = useCartStore();
-  const { isAuthenticated } = useAuthStore();
-  const lang = language as Language;
-
+  useCartStore();
   const [product, setProduct] = useState<Product | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedVariant, setSelectedVariant] = useState<ProductVariant | null>(null);
   const [quantity, setQuantity] = useState(1);
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
-  const [showShareModal, setShowShareModal] = useState(false);
+  const [, setShowShareModal] = useState(false);
   const [isInWishlist, setIsInWishlist] = useState(false);
 
   useEffect(() => {
@@ -385,44 +364,6 @@ export function ProductDetail() {
   );
 }
 
-function RelatedProducts({ productId, category, language }: { productId: string; category: string; language: Language }) {
-  const [related, setRelated] = useState<Product[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    const fetchRelated = async () => {
-      try {
-        const response = await productService.getProducts({ category: category as any, limit: 4, page: 1 });
-        setRelated(response.data.filter(p => p.id !== productId).slice(0, 4));
-      } catch (error) {
-        console.error('Failed to fetch related products:', error);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchRelated();
-  }, [productId, category, language]);
-
-  if (loading || related.length === 0) return null;
-
-  return (
-    <section className="section bg-gray-50" aria-labelledby="related-heading">
-      <div className="container">
-        <header className="flex items-center justify-between mb-8">
-          <h2 id="related-heading" className="heading-2 text-primary">
-            {language === 'ta' ? 'தொடர்புடைய பொருட்கள்' : 'Related Products'}
-          </h2>
-        </header>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-          {related.map((product) => (
-            <ProductCard key={product.id} product={product} language={language} />
-          ))}
-        </div>
-      </div>
-    </section>
-  );
-}
-
 function ProductDetailSkeleton() {
   return (
     <div className="space-y-6 animate-pulse">
@@ -450,7 +391,3 @@ function ProductDetailSkeleton() {
     </div>
   );
 }
-
-import { AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react';
-import { ArrowLeft } from 'lucide-react';
-import { Clock } from 'lucide-react';

@@ -3,8 +3,6 @@ import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import App from './App';
-import { AuthProvider } from './store/authStore.tsx';
-import { CartProvider } from './store/cartStore.tsx';
 import { useLanguageStore } from './store/languageStore';
 import './index.css';
 
@@ -19,12 +17,8 @@ function LanguageApplier() {
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <BrowserRouter>
-      <AuthProvider>
-        <CartProvider>
-          <LanguageApplier />
-          <App />
-        </CartProvider>
-      </AuthProvider>
+      <LanguageApplier />
+      <App />
       <Toaster
         position="bottom-right"
         toastOptions={{

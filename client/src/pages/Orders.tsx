@@ -1,20 +1,17 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, ChevronRight, Clock, Truck, CheckCircle, AlertCircle, RotateCcw, Filter, X } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, Truck, X } from 'lucide-react';
 import { Button } from '../components/ui/Button';
-import { Badge } from '../components/ui/Badge';
-import { Image } from '../components/ui/Image';
-import { orderService } from '../../services/orderService';
-import { useAuthStore } from '../../store/authStore.tsx';
-import { useLanguageStore } from '../../store/languageStore';
-import { formatCurrency, formatDate, getOrderStatusLabel, getOrderStatusColor } from '../../lib/utils';
-import { cn } from '../../lib/utils';
+import { orderService } from '../services/orderService';
+import { useLanguageStore } from '../store/languageStore';
+import { formatCurrency, formatDate, getOrderStatusLabel, getOrderStatusColor } from '../lib/utils';
+import { cn } from '../lib/utils';
 import type { Order, OrderStatus, Language } from '@maharaja-brands/shared';
 
 const STATUS_FILTERS: { value: OrderStatus | 'all'; label: { ta: string; en: string } }[] = [
   { value: 'all', label: { ta: 'அனைத்து', en: 'All' } },
   { value: 'pending', label: { ta: 'தேவைப்படுத்தப்பட்டது', en: 'Pending' } },
-  { value: 'payment_pending', label: { ta: 'கட்டணம் 대기中', en: 'Payment Pending' } },
+  { value: 'payment_pending', label: { ta: 'கட்டணம் நிலுவையில்', en: 'Payment Pending' } },
   { value: 'confirmed', label: { ta: 'உறுதி செய்யப்பட்டது', en: 'Confirmed' } },
   { value: 'preparing', label: { ta: 'தயாராகுகிறது', en: 'Preparing' } },
   { value: 'ready_for_dispatch', label: { ta: 'அனுப்பத்திற்கு தயார்', en: 'Ready for Dispatch' } },
@@ -27,14 +24,11 @@ const STATUS_FILTERS: { value: OrderStatus | 'all'; label: { ta: string; en: str
 export function Orders() {
   const { language } = useLanguageStore();
   const lang = language as Language;
-  const { isAuthenticated } = useAuthStore();
 
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
-  const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
-  const [statusFilter, setStatusFilter] = useState<OrderStatus | 'all'>('all');
   const [activeFilters, setActiveFilters] = useState<OrderStatus[]>([]);
 
   useEffect(() => {
@@ -42,7 +36,8 @@ export function Orders() {
       setLoading(true);
       try {
         const response = await orderService.getMyOrders(page, 10);
-        setOrders(response);
+        setOrders(response.data || []);
+        setTotalPages(response.meta?.totalPages || 1);
       } catch (error) {
         console.error('Failed to fetch orders:', error);
       } finally {
@@ -51,14 +46,6 @@ export function Orders() {
     };
     fetchOrders();
   }, [page]);
-
-  const getStatusLabel = (status: string) => {
-    return getOrderStatusLabel(status, lang);
-  };
-
-  const getStatusColor = (status: string) => {
-    return getOrderStatusColor(status);
-  };
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -86,17 +73,20 @@ export function Orders() {
                     onClick={() => {
                       if (filter.value === 'all') {
                         setActiveFilters([]);
-                      } else if (activeFilters.includes(filter.value)) {
-                        setActiveFilters(activeFilters.filter(f => f !== filter.value));
                       } else {
-                        setActiveFilters([...activeFilters, filter.value]);
+                        const statusVal = filter.value as OrderStatus;
+                        if (activeFilters.includes(statusVal)) {
+                          setActiveFilters(activeFilters.filter(f => f !== statusVal));
+                        } else {
+                          setActiveFilters([...activeFilters, statusVal]);
+                        }
                       }
                     }}
                     className={cn(
                       'px-3 py-1.5 rounded-full text-sm font-medium transition-colors',
                       activeFilters.length === 0 && filter.value === 'all'
                         ? 'bg-primary text-white'
-                        : activeFilters.includes(filter.value)
+                        : filter.value !== 'all' && activeFilters.includes(filter.value)
                         ? 'bg-primary text-white'
                         : 'bg-white border border-border-color hover:border-primary/50'
                     )}
@@ -205,6 +195,8 @@ function OrderCard({ order, language }: { order: any; language: 'ta' | 'en' }) {
   const lang = language as 'ta' | 'en';
   const statusColor = getOrderStatusColor(order.status);
   const statusLabel = getOrderStatusLabel(order.status, lang);
+  void statusColor;
+  void statusLabel;
 
   return (
     <Link to={`/orders/${order.id}`} className="card-hover">

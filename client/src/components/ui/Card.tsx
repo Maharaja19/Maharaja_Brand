@@ -24,7 +24,7 @@ export const Card = forwardRef<HTMLDivElement, CardProps>(
     return (
       <div
         ref={ref}
-        className={cn(variantStyles[variant], paddingStyles[padding], props.className)}
+        className={cn(variantStyles[variant], paddingStyles[padding], className)}
         {...props}
       >
         {children}
@@ -85,4 +85,4 @@ export const CardFooter = forwardRef<HTMLDivElement, CardFooterProps>(
 );
 CardFooter.displayName = 'CardFooter';
 
-export { Card };
+export default Card;

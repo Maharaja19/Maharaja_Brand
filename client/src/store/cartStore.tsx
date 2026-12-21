@@ -15,7 +15,16 @@ interface CartState {
   error: string | null;
 
   fetchCart: () => Promise<void>;
-  addToCart: (productId: string, variantId: string, quantity: number) => Promise<void>;
+  addToCart: (
+    productId: string,
+    variantId: string,
+    quantity: number,
+    packaging?: {
+      requestedTotalValue: number;
+      requestedUnit: 'g' | 'kg' | 'ml' | 'l' | 'pcs';
+      breakdown: Array<{ size: string; packetCount: number }>;
+    }
+  ) => Promise<void>;
   updateQuantity: (itemId: string, quantity: number) => Promise<void>;
   removeItem: (itemId: string) => Promise<void>;
   clearCart: () => Promise<void>;
@@ -45,10 +54,15 @@ export const useCartStore = create<CartState>()(
         }
       },
 
-      addToCart: async (productId: string, variantId: string, quantity: number) => {
+      addToCart: async (productId: string, variantId: string, quantity: number, packaging) => {
         set({ isLoading: true, error: null });
         try {
-          await api.post('/cart', { productId, variantId, quantity });
+          await api.post('/cart', {
+            productId,
+            variantId,
+            quantity,
+            ...(packaging && { packaging }),
+          });
           await get().fetchCart();
           set({ isOpen: true, isLoading: false });
         } catch (error: unknown) {
@@ -107,7 +121,17 @@ export const useCartStore = create<CartState>()(
       getItemCount: () => get().items.reduce((sum, item) => sum + item.quantity, 0),
 
       getSubtotal: () =>
-        get().items.reduce((sum, item) => sum + (item.variant?.price?.regular?.amount || 0) * item.quantity, 0),
+        get().items.reduce((sum, item) => {
+          const anyItem = item as unknown as {
+            unitPrice?: { amount: number };
+            variant?: { price?: { sale?: { amount: number }; regular?: { amount: number } } };
+          };
+          const unit = anyItem.unitPrice?.amount
+            ?? anyItem.variant?.price?.sale?.amount
+            ?? anyItem.variant?.price?.regular?.amount
+            ?? 0;
+          return sum + unit * item.quantity;
+        }, 0),
 
       clearError: () => set({ error: null }),
     }),

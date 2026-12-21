@@ -1,11 +1,18 @@
 import api from './api';
 import type { Order, OrderStatus, PaymentStatus } from '@maharaja-brands/shared';
 
+export interface PackagingSelectionPayload {
+  requestedTotalValue: number;
+  requestedUnit: 'g' | 'kg' | 'ml' | 'l' | 'pcs';
+  breakdown: Array<{ size: string; packetCount: number }>;
+}
+
 export interface PlaceOrderData {
   items: Array<{
     productId: string;
     variantId: string;
     quantity: number;
+    packaging?: PackagingSelectionPayload;
   }>;
   deliveryType: 'delivery' | 'pickup';
   deliveryAddress?: {
@@ -37,8 +44,14 @@ export interface PlaceOrderData {
 }
 
 export interface CreateRazorpayOrderData {
-  amount: { amount: number; currency: 'INR' };
-  receipt: string;
+  orderId?: string;
+  items?: Array<{
+    productId: string;
+    variantId: string;
+    quantity: number;
+    packaging?: PackagingSelectionPayload;
+  }>;
+  receipt?: string;
   notes?: Record<string, string>;
 }
 
@@ -100,6 +113,11 @@ export const orderService = {
   async cancelOrder(id: string, reason: string) {
     const response = await api.delete(`/orders/${id}`, { data: { reason } });
     return response.data;
+  },
+
+  async requestModification(id: string, message: string): Promise<Order> {
+    const response = await api.post(`/orders/${id}/modification-request`, { message });
+    return response.data.data;
   },
 };
 

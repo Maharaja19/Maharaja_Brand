@@ -1,7 +1,6 @@
 import { Fragment, ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { cn } from '../../lib/utils';
-import { Button } from './Button';
 
 interface ModalProps {
   isOpen: boolean;
@@ -22,7 +21,6 @@ export function Modal({
   size = 'md',
   showCloseButton = true,
   closeOnOverlayClick = true,
-  className = '',
 }: ModalProps) {
   if (!isOpen) return null;
 
@@ -32,10 +30,6 @@ export function Modal({
     lg: 'max-w-lg',
     xl: 'max-w-xl',
     full: 'max-w-4xl',
-  };
-
-  const handleKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') onClose();
   };
 
   return (
@@ -79,13 +73,5 @@ export function Modal({
     </Fragment>
   );
 }
-
-const sizeStyles: Record<string, string> = {
-  sm: 'max-w-sm',
-  md: 'max-w-md',
-  lg: 'max-w-lg',
-  xl: 'max-w-xl',
-  full: 'max-w-4xl',
-};
 
 export default Modal;

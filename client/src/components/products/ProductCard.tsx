@@ -11,7 +11,7 @@ interface ProductCardProps {
   priority?: boolean;
 }
 
-export function ProductCard({ product, language, priority = false }: ProductCardProps) {
+export function ProductCard({ product, language }: ProductCardProps) {
   const lang = language as 'ta' | 'en';
   const primaryImage = product.images.find(img => img.isPrimary) || product.images[0];
   const minPrice = Math.min(...product.variants.map(v => v.price.regular.amount));

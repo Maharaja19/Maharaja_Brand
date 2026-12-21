@@ -1,17 +1,20 @@
 # Maharaja Brands 2.0 — Test & Verification Report
 
-**Last Verified Run:** 2026-12-21 (Phase 1, Batch 5)
+**Last Verified Run:** 2026-12-21 (Phase 1, Batch 6)
 **Authoritative Requirements:** [SRS.md §12–13](../requirements/SRS.md)
 
 ---
 
-## 1. Verified Checks (2026-12-21 — Post-Batch 5)
+## 1. Verified Checks (2026-12-21 — Post-Batch 6)
 
 | Workspace / Check | Command Executed | Result | Observed Evidence |
 |-------------------|------------------|--------|-------------------|
+| `shared/` Build | `npm run build --workspace=shared` | **PASSED** | Exited with code `0`. |
+| `server/` Build | `npm run build --workspace=server` | **PASSED** | Exited with code `0`. |
+| `client/` Full Production Build | `npm run build --workspace=client` (`tsc && vite build`) | **PASSED** | Exited with code `0` (`224 → 0` TypeScript errors across `client/src/`; 1,616 modules bundled). |
+| `client/` Browser / Unit Tests | — | **Not Configured** | `client/package.json` has no `test` script; browser E2E flows not executed. |
 | `git diff --check` | `git diff --check` | **PASSED** | Exited with code `0`. |
-| `server/` TypeCheck | `npx --workspace=server tsc --noEmit` | **PASSED** | Exited with code `0`. |
-| `server/` Build | `npm run build --workspace=server` | **PASSED** | Exited with code `0` (`tsc`). |
+| PII Scan (`shared/src`, `client/src`) | `Select-String` recursive scan | **PASSED (0 matches)** | No hardcoded owner phone, email, or street address literals remain. |
 | `server/src/test/orders.test.ts` | `vitest run` (`MongoMemoryReplSet`, local `mongod.exe`) | **PASSED (17/17)** | `6.24s` |
 | `server/src/test/batch1.regression.test.ts` | `vitest run` (`MongoMemoryReplSet`, local `mongod.exe`) | **PASSED (8/8)** | Real MongoDB transactions verified. |
 | `server/src/test/batch2.auth.test.ts` | `vitest run` (`MongoMemoryReplSet`, local `mongod.exe`) | **PASSED (7/7)** | Customer & admin token revocation verified. |

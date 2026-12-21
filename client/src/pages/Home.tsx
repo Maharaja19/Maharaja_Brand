@@ -1,35 +1,42 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Sparkles, Truck, Shield, HeadphonesIcon, Star, Leaf, Clock, MapPin, Phone, Mail } from 'lucide-react';
+import { ArrowRight, Sparkles, Truck, Shield, HeadphonesIcon, Star, MapPin, Phone, Mail } from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import { Image } from '../components/ui/Image';
 import { Badge } from '../components/ui/Badge';
-import { productService } from '../../services/productService';
-import { useLanguageStore } from '../../store/languageStore';
-import { formatCurrency } from '../../lib/utils';
+import { productService } from '../services/productService';
+import { useLanguageStore } from '../store/languageStore';
+import { useShopSettingsStore } from '../store/shopSettingsStore';
+import { formatCurrency } from '../lib/utils';
 import type { Product, Language } from '@maharaja-brands/shared';
 
 const FEATURES = [
   { icon: Sparkles, title: { ta: 'தூய்மையான மிளகு', en: 'Pure Spices' }, desc: { ta: 'கலப்படமற்ற முதல் தர மிளகு பொருட்கள்', en: 'Unadulterated premium spice products' } },
   { icon: Truck, title: { ta: 'விரைவான விநியோகம்', en: 'Fast Delivery' }, desc: { ta: 'உடன்குடி பகுதியில் நாள் முழுவதும் விநியோகம்', en: 'Same-day delivery in Udangudi area' } },
   { icon: Shield, title: { ta: 'நம்பகமான தரம்', en: 'Trusted Quality' }, desc: { ta: 'நாவல் வருடங்களாக நம்பகமான சேவை', en: 'Years of trusted service' } },
-  { icon: HeadphonesIcon, title: { ta: 'வாடிக்கையாளர் ஆதரவு', en: 'Customer Support' }, desc: { ta: 'நேரடி உதவி 9486611573', en: 'Direct support at 9486611573' } },
+  { icon: HeadphonesIcon, title: { ta: 'வாடிக்கையாளர் ஆதரவு', en: 'Customer Support' }, desc: { ta: 'நேரடி கடை உதவி', en: 'Direct shop support' } },
 ];
 
-const SHOP_INFO = {
-  name: { ta: 'மகாராஜா பிராண்ட்', en: 'Maharaja Brands' },
-  tagline: { ta: 'தரமான மளிகை & பலசரக்கு', en: 'Quality Spices & Groceries' },
-  phone: '9486611573',
-  address: { ta: '2/49, நடுத்தெரு, ஜெ.ஜெ. நகர், உடன்குடி - 628203', en: '2/49, Middle Street, JJ Nagar, Udangudi - 628203' },
-  hours: { ta: 'நாள் முழுவதும்: 8:00 AM - 9:00 PM', en: 'Daily: 8:00 AM - 9:00 PM' },
-  owner: 'M.முருகலெட்சுமி',
-};
+const SHOP_HOURS = { ta: 'நாள் முழுவதும்: 8:00 AM - 9:00 PM', en: 'Daily: 8:00 AM - 9:00 PM' };
 
 export function Home() {
   const { language } = useLanguageStore();
+  const { settings, fetchSettings } = useShopSettingsStore();
   const lang = language as Language;
+  const shopName = settings.name[lang] || 'Maharaja Brands';
+  const addressText = [
+    settings.address.line1,
+    settings.address.line2,
+    settings.address.city,
+    settings.address.state,
+    settings.address.pincode,
+  ].filter(Boolean).join(', ');
   const [featuredProducts, setFeaturedProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    fetchSettings();
+  }, [fetchSettings]);
 
   useEffect(() => {
     const fetchFeatured = async () => {
@@ -90,17 +97,18 @@ export function Home() {
                 <img src="/shop-logo.png" alt="Maharaja Brands" className="w-full h-full object-contain" />
               </div>
               <div>
-                <h3 className="text-xl font-extrabold text-white">{SHOP_INFO.name[language as 'ta' | 'en']}</h3>
-                <p className="text-gold-200 text-sm">{SHOP_INFO.address[language as 'ta' | 'en']}</p>
+                <h3 className="text-xl font-extrabold text-white">{shopName}</h3>
+                {addressText && <p className="text-gold-200 text-sm">{addressText}</p>}
               </div>
             </div>
-            <a href={`tel:${9486611573}`} className="flex items-center justify-center gap-2 bg-gold-500 text-white font-extrabold py-3 rounded-xl hover:bg-gold-600 transition-colors">
-              <Phone className="w-5 h-5" />
-              <span className="text-lg">{9486611573}</span>
-            </a>
+            {settings.phone && (
+              <a href={`tel:${settings.phone}`} className="flex items-center justify-center gap-2 bg-gold-500 text-white font-extrabold py-3 rounded-xl hover:bg-gold-600 transition-colors">
+                <Phone className="w-5 h-5" />
+                <span className="text-lg">{settings.phone}</span>
+              </a>
+            )}
             <div className="mt-4 pt-4 border-t border-white/20 space-y-2 text-sm text-gold-100">
-              <div className="flex justify-between"><span>{language === 'ta' ? 'கடை உரிமை:' : 'Shop Owner:'}</span><strong>{SHOP_INFO.owner}</strong></div>
-              <div className="flex justify-between"><span>{language === 'ta' ? 'முகவரி:' : 'Address:'}</span><strong>{SHOP_INFO.address[language as 'ta' | 'en']}</strong></div>
+              {addressText && <div className="flex justify-between gap-2"><span>{language === 'ta' ? 'முகவரி:' : 'Address:'}</span><strong className="text-right">{addressText}</strong></div>}
               <div className="flex justify-between"><span>{language === 'ta' ? 'ஆர்டர் முறை:' : 'Order Mode:'}</span><strong>{language === 'ta' ? 'இணையதளம் / தொலைபேசி அழைப்பு' : 'Website / Phone Call'}</strong></div>
             </div>
           </div>
@@ -195,7 +203,7 @@ export function Home() {
               </Button>
               <Button size="lg" variant="outline" onClick={() => document.getElementById('contact')?.scrollIntoView({ behavior: 'smooth' })} className="w-full sm:w-auto border-white text-white hover:bg-white/10">
                 <span>📞 </span>
-                {language === 'ta' ? '9486611573' : '9486611573'}
+                {settings.phone || (language === 'ta' ? 'தொடர்பு கொள்ள' : 'Contact Us')}
               </Button>
             </div>
           </div>
@@ -222,10 +230,10 @@ export function Home() {
               </div>
               <h3 className="heading-3 text-primary mb-2">{language === 'ta' ? 'எங்கள் கடை' : 'Our Shop'}</h3>
               <address className="not-italic text-text-muted leading-relaxed">
-                {SHOP_INFO.address[language as 'ta' | 'en']}
+                {addressText || (language === 'ta' ? 'உடன்குடி, தமிழ்நாடு' : 'Udangudi, Tamil Nadu')}
               </address>
               <div className="mt-4 pt-4 border-t border-border-color">
-                <p className="text-sm text-text-muted">{SHOP_INFO.hours[language as 'ta' | 'en']}</p>
+                <p className="text-sm text-text-muted">{SHOP_HOURS[lang]}</p>
               </div>
             </article>
             <article className="card p-6 text-center hover:shadow-lg transition-shadow">
@@ -233,9 +241,13 @@ export function Home() {
                 <Phone className="w-8 h-8 text-primary" />
               </div>
               <h3 className="heading-3 text-primary mb-2">{language === 'ta' ? 'தொலைபேசி' : 'Phone'}</h3>
-              <a href={`tel:${9486611573}`} className="block text-2xl font-bold text-primary hover:text-primary-dark transition-colors my-2">
-                {9486611573}
-              </a>
+              {settings.phone ? (
+                <a href={`tel:${settings.phone}`} className="block text-2xl font-bold text-primary hover:text-primary-dark transition-colors my-2">
+                  {settings.phone}
+                </a>
+              ) : (
+                <p className="text-sm text-text-muted my-2">{language === 'ta' ? 'கடை அமைப்புகளில் புதுப்பிக்கப்படும்' : 'Configured via shop settings'}</p>
+              )}
               <p className="text-sm text-text-muted">{language === 'ta' ? 'நேரடி உதவிக்கு அழைக்கவும்' : 'Call for direct support'}</p>
             </article>
             <article className="card p-6 text-center hover:shadow-lg transition-shadow">
@@ -243,9 +255,13 @@ export function Home() {
                 <Mail className="w-8 h-8 text-primary" />
               </div>
               <h3 className="heading-3 text-primary mb-2">{language === 'ta' ? 'மின்னஞ்சல்' : 'Email'}</h3>
-              <a href="mailto:n.murugakumar11573@gmail.com" className="block text-primary hover:text-primary-dark transition-colors my-2">
-                n.murugakumar11573@gmail.com
-              </a>
+              {settings.email ? (
+                <a href={`mailto:${settings.email}`} className="block text-primary hover:text-primary-dark transition-colors my-2">
+                  {settings.email}
+                </a>
+              ) : (
+                <p className="text-sm text-text-muted my-2">{language === 'ta' ? 'கடை அமைப்புகளில் புதுப்பிக்கப்படும்' : 'Configured via shop settings'}</p>
+              )}
               <p className="text-sm text-text-muted">{language === 'ta' ? 'எங்களுக்கு மின்னஞ்சல் அனுப்பவும்' : 'Send us an email'}</p>
             </article>
           </div>

@@ -1,18 +1,15 @@
 import { useState } from 'react';
-import { Link, useNavigate, useLocation } from 'react-router-dom';
-import { Phone, Mail, Lock, Unlock, AlertCircle, CheckCircle, Loader2 } from 'lucide-react';
+import { useNavigate, useLocation } from 'react-router-dom';
+import { AlertCircle, Loader2, RotateCcw } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Image } from '../../components/ui/Image';
 import { useAuthStore } from '../../store/authStore.tsx';
 import { useLanguageStore } from '../../store/languageStore';
-import { cn } from '../../lib/utils';
-import type { Language } from '@maharaja-brands/shared';
 
 const SHOP_INFO = {
   name: { ta: 'மகாராஜா பிராண்ட்', en: 'Maharaja Brands' },
   tagline: { ta: 'தரமான மளிகை & பலசரக்கு', en: 'Quality Spices & Groceries' },
-  phone: '9486611573',
 };
 
 export function Login() {
@@ -20,15 +17,13 @@ export function Login() {
   const location = useLocation();
   const { language } = useLanguageStore();
   const { sendOTP, verifyOTP, isLoading } = useAuthStore();
-  const lang = language as Language;
 
   const from = (location.state as any)?.from || '/';
 
   const [step, setStep] = useState<'phone' | 'otp'>('phone');
-  const [phone, setPhone] = useState('9486611573');
+  const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [otpSent, setOtpSent] = useState(false);
 
   const t = {
     ta: {
@@ -78,7 +73,6 @@ export function Login() {
 
     try {
       await sendOTP(phone);
-      setOtpSent(true);
       setStep('otp');
     } catch (error) {
       setError(error instanceof Error ? error.message : t.invalidPhone);
@@ -106,7 +100,6 @@ export function Login() {
     setError(null);
     try {
       await sendOTP(phone);
-      setOtpSent(true);
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Failed to resend OTP');
     }
@@ -149,7 +142,7 @@ export function Login() {
                 type="tel"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                placeholder={language === 'ta' ? '9486611573' : '9486611573'}
+                placeholder={language === 'ta' ? '10 இலக்க மொபைல் எண்' : '10-digit mobile number'}
                 required
                 autoComplete="tel"
               />
@@ -231,16 +224,8 @@ export function Login() {
         {/* Contact Info */}
         <div className="mt-8 text-center space-y-2 text-sm text-text-muted">
           <p className="font-medium">{SHOP_INFO.name[language as 'ta' | 'en']}</p>
-          <p className="flex items-center justify-center gap-1">
-            <Phone className="w-4 h-4" />
-            <span>{SHOP_INFO.phone}</span>
-          </p>
         </div>
       </div>
     </div>
   );
 }
-
-import { useState } from 'react';
-import { AlertCircle, Loader2, RotateCcw, Truck } from 'lucide-react';
-import { Store } from 'lucide-react';

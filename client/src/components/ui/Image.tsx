@@ -50,7 +50,7 @@ export function Image({
         className={cn(
           'transition-opacity duration-300',
           isLoading ? 'opacity-0' : 'opacity-100',
-          props.className
+          className
         )}
         width={width}
         height={height}

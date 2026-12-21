@@ -1,3 +1,5 @@
+import { cn } from '../../lib/utils';
+
 interface QuantitySelectorProps {
   value: number;
   onChange: (value: number) => void;
@@ -34,7 +36,7 @@ export function QuantitySelector({
   };
 
   return (
-    <div className={`inline-flex items-center gap-2 ${props.className}`}>
+    <div className={`inline-flex items-center gap-2 ${className}`}>
       <button
         type="button"
         onClick={decrement}

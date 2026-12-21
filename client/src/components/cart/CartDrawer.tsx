@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
-import { X, Plus, Minus, Trash2, CheckCircle, AlertCircle, ArrowLeft } from 'lucide-react';
+import { X, Trash2, CheckCircle } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
-import { cn, formatCurrency, formatMoney } from '../../lib/utils';
+import { formatCurrency, formatMoney } from '../../lib/utils';
 import { Button } from '../ui/Button';
 import { Image } from '../ui/Image';
 import { QuantitySelector } from '../ui/QuantitySelector';
@@ -148,8 +148,10 @@ export function CartDrawer() {
             const inStock = item.variant?.stock && item.variant.stock >= item.quantity && item.variant.isActive;
             const lowStock = item.variant?.stock && item.variant.stock <= (item.variant.lowStockThreshold || 10) && item.variant.isActive;
 
+            const rawItem = item as unknown as { id?: string; _id?: string };
+            const itemId = rawItem.id || rawItem._id || item.variantId;
             return (
-              <article key={item._id} className="flex gap-3 p-3 bg-gray-50 rounded-xl border border-border-color">
+              <article key={itemId} className="flex gap-3 p-3 bg-gray-50 rounded-xl border border-border-color">
                 <Link to={`/products/${product.id}`} className="flex-shrink-0">
                   <Image
                     src={primaryImage?.url || '/placeholder.svg'}
@@ -167,7 +169,7 @@ export function CartDrawer() {
                   <div className="flex items-center justify-between mt-2">
                     <QuantitySelector
                       value={item.quantity}
-                      onChange={(qty) => handleQuantityChange(item._id, qty)}
+                      onChange={(qty) => handleQuantityChange(itemId, qty)}
                       min={1}
                       max={item.variant?.stock || 99}
                       size="sm"
@@ -187,7 +189,7 @@ export function CartDrawer() {
                   )}
                 </div>
                 <button
-                  onClick={() => handleRemoveItem(item._id)}
+                  onClick={() => handleRemoveItem(itemId)}
                   className="flex-shrink-0 p-2 rounded-lg text-text-muted hover:text-red-600 hover:bg-red-50 transition-colors"
                   aria-label={t.remove}
                 >
@@ -250,10 +252,6 @@ export function CartDrawer() {
         </div>
       </div>
   );
-}
-
-function closeCart() {
-  useCartStore.getState().closeCart();
 }
 
 export default CartDrawer;

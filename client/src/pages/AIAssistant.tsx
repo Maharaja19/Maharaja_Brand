@@ -1,16 +1,12 @@
 import { useState, useEffect, useRef } from 'react';
-import { Send, X, Sparkles, Loader2, Search, Mic, MicOff } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Send, Sparkles, Loader2, User } from 'lucide-react';
 import { Button } from '../components/ui/Button';
-import { Input } from '../components/ui/Input';
-import { Modal } from '../components/ui/Modal';
 import { Image } from '../components/ui/Image';
-import { Badge } from '../components/ui/Badge';
-import { aiService } from '../../services/aiService';
-import { productService } from '../../services/productService';
-import { useAuthStore } from '../../store/authStore.tsx';
-import { useLanguageStore } from '../../store/languageStore';
-import { formatCurrency, cn } from '../../lib/utils';
-import type { Product, Language, AIChatMessage } from '@maharaja-brands/shared';
+import { aiService } from '../services/aiService';
+import { useLanguageStore } from '../store/languageStore';
+import { formatCurrency, cn } from '../lib/utils';
+import type { Product, Language } from '@maharaja-brands/shared';
 
 const WELCOME_MESSAGES = {
   ta: [
@@ -42,15 +38,12 @@ const QUICK_ACTIONS = {
 
 export function AIAssistant() {
   const { language } = useLanguageStore();
-  const { isAuthenticated } = useAuthStore();
   const lang = language as Language;
 
   const [messages, setMessages] = useState<Array<{ role: 'user' | 'assistant'; content: string; timestamp: Date; products?: Product[] }>>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
-  const [sessionId, setSessionId] = useState<string | null>(null);
-  const [showProductsModal, setShowProductsModal] = useState(false);
-  const [recommendedProducts, setRecommendedProducts] = useState<Product[]>([]);
+  const [sessionId] = useState<string | null>(null);
   const [showQuickActions, setShowQuickActions] = useState(true);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -94,10 +87,6 @@ export function AIAssistant() {
     }
   }, [lang]);
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  };
-
   const handleSendMessage = async () => {
     if (!input.trim() || loading) return;
 
@@ -110,12 +99,14 @@ export function AIAssistant() {
     setLoading(true);
 
     try {
-      const productsResponse = await productService.getProducts({ limit: 20 });
       const response = await aiService.sendMessage(userMessage, lang, sessionId || undefined);
-      
+      const replyText = typeof response === 'string'
+        ? response
+        : (response.message?.content || t.error);
+
       setMessages(prev => [...prev, {
         role: 'assistant',
-        content: response,
+        content: replyText,
         timestamp: new Date(),
       }]);
     } catch (error) {
@@ -300,27 +291,5 @@ export function AIAssistant() {
             </div>
           </main>
         </div>
-  );
-}
-
-function ProductRecommendationCard({ product, language }: { product: Product; language: Language }) {
-  const lang = language as 'ta' | 'en';
-  const primaryImage = product.images.find(img => img.isPrimary) || product.images[0];
-  const minPrice = Math.min(...product.variants.map(v => v.price.regular.amount));
-
-  return (
-    <Link to={`/products/${product.id}`} className="flex items-center gap-2 p-2 bg-gray-50 rounded-xl hover:bg-gray-100 transition-colors">
-      <Image
-        src={primaryImage?.url || '/placeholder.svg'}
-        alt={product.name[lang]}
-        width={40}
-        height={40}
-        className="w-10 h-10 rounded-lg object-cover"
-      />
-      <div className="flex-1 min-w-0">
-        <p className="text-sm font-medium text-text-main truncate">{product.name[lang]}</p>
-        <p className="text-xs text-text-muted">{formatCurrency(minPrice, 'INR', language)}</p>
-      </div>
-    </Link>
   );
 }

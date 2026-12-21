@@ -1,13 +1,12 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Menu, X, Search, ShoppingCart, User, Phone, Globe } from 'lucide-react';
 import { cn } from '../../lib/utils';
-import { Button } from '../ui/Button';
 import { Image } from '../ui/Image';
-import { Modal } from '../ui/Modal';
 import { useAuthStore } from '../../store/authStore.tsx';
 import { useCartStore } from '../../store/cartStore.tsx';
 import { useLanguageStore } from '../../store/languageStore';
+import { useShopSettingsStore } from '../../store/shopSettingsStore';
 import type { Language } from '@maharaja-brands/shared';
 
 interface SearchModalProps {
@@ -24,22 +23,11 @@ interface MobileMenuProps {
   language: Language;
 }
 
-interface UserMenuProps {
-  isAuthenticated: boolean;
-  user: any;
-  language: Language;
-  itemCount: number;
-  toggleCart: () => void;
-  onClose: () => void;
-}
-
 const NAV_LINKS = [
   { href: '/', label: { ta: 'முகப்பு', en: 'Home' } },
   { href: '/products', label: { ta: 'பொருட்கள்', en: 'Products' } },
   { href: '/assistant', label: { ta: 'AI உதவியாளர்', en: 'AI Assistant' } },
 ];
-
-const SHOP_PHONE = '9486611573';
 
 export function Header() {
   const location = useLocation();
@@ -47,9 +35,12 @@ export function Header() {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
-  const { user, isAuthenticated } = useAuthStore();
-  const { itemCount, toggleCart } = useCartStore();
+  useAuthStore();
+  const { getItemCount, toggleCart } = useCartStore();
+  const itemCount = getItemCount();
   const { language, toggleLanguage } = useLanguageStore();
+  const { settings } = useShopSettingsStore();
+  const SHOP_PHONE = settings.phone;
 
   const isActive = (href: string) => location.pathname === href || (href !== '/' && location.pathname.startsWith(href));
 
@@ -184,9 +175,10 @@ export function Header() {
   );
 }
 
-function MobileMenu({ isOpen, onClose, language }: MobileMenuProps) {
-  const { user, isAuthenticated } = useAuthStore();
-  const { toggleCart, itemCount } = useCartStore();
+function MobileMenu({ isOpen, onClose, language }: Omit<MobileMenuProps, never>) {
+  const { isAuthenticated } = useAuthStore();
+  const { toggleCart, getItemCount } = useCartStore();
+  const itemCount = getItemCount();
 
   if (!isOpen) return null;
 
@@ -226,18 +218,20 @@ function MobileMenu({ isOpen, onClose, language }: MobileMenuProps) {
                 </span>
               )}
             </button>
-            <a
-              href={`tel:9486611573`}
-              className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-emerald-50 text-emerald-700 font-semibold"
-            >
-              <span>📞</span>
-              <span>{language === 'ta' ? 'கடைக்கு அழைக்க' : 'Call Shop'}</span>
-            </a>
+            {useShopSettingsStore.getState().settings.phone && (
+              <a
+                href={`tel:${useShopSettingsStore.getState().settings.phone}`}
+                className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-emerald-50 text-emerald-700 font-semibold"
+              >
+                <span>📞</span>
+                <span>{language === 'ta' ? 'கடைக்கு அழைக்க' : 'Call Shop'}</span>
+              </a>
+            )}
             {isAuthenticated ? (
               <>
                 <a href="/profile" onClick={onClose} className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl border-2 border-border-color text-text-main font-semibold hover:border-primary hover:bg-primary/5">
                   <User className="w-5 h-5" />
-                  <span>{language === 'ta' ? 'எனது проபைல்' : 'My Profile'}</span>
+                  <span>{language === 'ta' ? 'எனது சுயவிவரம்' : 'My Profile'}</span>
                 </a>
                 <a href="/orders" onClick={onClose} className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl border-2 border-border-color text-text-main font-semibold hover:border-primary hover:bg-primary/5">
                   <span>📦</span>

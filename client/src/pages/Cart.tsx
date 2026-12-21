@@ -1,13 +1,12 @@
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Plus, Minus, Trash2, RotateCcw } from 'lucide-react';
+import { ArrowLeft, CheckCircle, Trash2, RotateCcw } from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import { Image } from '../components/ui/Image';
-import { Badge } from '../components/ui/Badge';
 import { QuantitySelector } from '../components/ui/QuantitySelector';
-import { useCartStore } from '../../store/cartStore.tsx';
-import { useAuthStore } from '../../store/authStore.tsx';
-import { useLanguageStore } from '../../store/languageStore';
-import { formatCurrency, formatMoney } from '../../lib/utils';
+import { useCartStore } from '../store/cartStore.tsx';
+import { useAuthStore } from '../store/authStore.tsx';
+import { useLanguageStore } from '../store/languageStore';
+import { formatCurrency, formatMoney } from '../lib/utils';
 import type { Language } from '@maharaja-brands/shared';
 
 const FREE_DELIVERY_THRESHOLD = 500;
@@ -15,13 +14,38 @@ const DELIVERY_CHARGE = 0;
 
 export function Cart() {
   const navigate = useNavigate();
-  const { items, getSubtotal, getItemCount, updateQuantity, removeItem, clearCart } = useCartStore();
+  const { items, updateQuantity, removeItem } = useCartStore();
   const { isAuthenticated } = useAuthStore();
   const { language } = useLanguageStore();
   const lang = language as Language;
 
   const subtotal = useCartStore.getState().getSubtotal();
   const itemCount = useCartStore.getState().getItemCount();
+
+  const handleQuantityChange = async (itemId: string, newQuantity: number) => {
+    try {
+      await updateQuantity(itemId, newQuantity);
+    } catch (error) {
+      console.error('Failed to update quantity:', error);
+    }
+  };
+
+  const handleRemoveItem = async (itemId: string) => {
+    try {
+      await removeItem(itemId);
+    } catch (error) {
+      console.error('Failed to remove item:', error);
+    }
+  };
+
+  const handleCheckout = () => {
+    if (!isAuthenticated) {
+      navigate('/login', { state: { from: '/checkout' } });
+      return;
+    }
+    if (itemCount === 0) return;
+    navigate('/checkout');
+  };
   const deliveryCharge = DELIVERY_CHARGE;
   const freeDeliveryThreshold = FREE_DELIVERY_THRESHOLD;
   const remainingForFreeDelivery = Math.max(0, freeDeliveryThreshold - subtotal);
@@ -41,6 +65,7 @@ export function Cart() {
       remove: 'நீக்கு',
       update: 'மேம்படுத்து',
       quantityError: 'தவறான எண்ணிக்கை',
+      freeDeliveryProgress: 'இலவச டெலிவரிக்கு இன்னும் {amount} சேர்க்கவும்',
     },
     en: {
       title: 'Your Cart',
@@ -55,33 +80,9 @@ export function Cart() {
       remove: 'Remove',
       update: 'Update',
       quantityError: 'Invalid quantity',
+      freeDeliveryProgress: 'Add {amount} more for free delivery',
     },
   }[lang];
-
-  const handleQuantityChange = async (itemId: string, newQuantity: number) => {
-    try {
-      await useCartStore.getState().updateQuantity(itemId, newQuantity);
-    } catch (error) {
-      console.error('Failed to update quantity:', error);
-    }
-  };
-
-  const handleRemoveItem = async (itemId: string) => {
-    try {
-      await useCartStore.getState().removeItem(itemId);
-    } catch (error) {
-      console.error('Failed to remove item:', error);
-    }
-  };
-
-  const handleCheckout = () => {
-    if (!useAuthStore.getState().isAuthenticated) {
-      navigate('/login', { state: { from: '/checkout' } });
-      return;
-    }
-    if (itemCount === 0) return;
-    navigate('/checkout');
-  };
 
   if (itemCount === 0) {
     return (
@@ -136,8 +137,10 @@ export function Cart() {
               const inStock = item.variant?.stock && item.variant.stock >= item.quantity && item.variant.isActive;
               const lowStock = item.variant?.stock && item.variant.stock <= (item.variant.lowStockThreshold || 10) && item.variant.isActive;
 
+              const rawItem = item as unknown as { id?: string; _id?: string };
+              const itemId = rawItem.id || rawItem._id || item.variantId;
               return (
-                <article key={item._id} className="card p-4 flex gap-4">
+                <article key={itemId} className="card p-4 flex gap-4">
                   <Link to={`/products/${product.id}`} className="flex-shrink-0">
                     <Image
                       src={primaryImage?.url || '/placeholder.svg'}
@@ -155,7 +158,7 @@ export function Cart() {
                     <div className="flex items-center justify-between mt-2">
                       <QuantitySelector
                         value={item.quantity}
-                        onChange={(qty) => handleQuantityChange(item._id, qty)}
+                        onChange={(qty) => handleQuantityChange(itemId, qty)}
                         min={1}
                         max={item.variant?.stock || 99}
                         size="sm"
@@ -178,7 +181,7 @@ export function Cart() {
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => handleRemoveItem(item._id)}
+                      onClick={() => handleRemoveItem(itemId)}
                       aria-label={language === 'ta' ? 'நீக்கு' : 'Remove'}
                     >
                       <Trash2 className="w-5 h-5 text-red-600" />
@@ -252,30 +255,5 @@ export function Cart() {
     </div>
   );
 }
-
-const handleQuantityChange = async (itemId: string, newQuantity: number) => {
-  try {
-    await useCartStore.getState().updateQuantity(itemId, newQuantity);
-  } catch (error) {
-    console.error('Failed to update quantity:', error);
-  }
-};
-
-const handleRemoveItem = async (itemId: string) => {
-  try {
-    await useCartStore.getState().removeItem(itemId);
-  } catch (error) {
-    console.error('Failed to remove item:', error);
-  }
-};
-
-const handleCheckout = () => {
-  if (!useAuthStore.getState().isAuthenticated) {
-    useNavigate('/login', { state: { from: '/checkout' } });
-    return;
-  }
-  if (itemCount === 0) return;
-  useNavigate('/checkout');
-};
 
 export default Cart;

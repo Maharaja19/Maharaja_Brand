@@ -51,6 +51,18 @@ export const productService = {
     const response = await api.get('/products/categories');
     return response.data.data;
   },
+
+  async validatePackaging(
+    productId: string,
+    payload: {
+      requestedTotalValue: number;
+      requestedUnit: 'g' | 'kg' | 'ml' | 'l' | 'pcs';
+      breakdown: Array<{ size: string; packetCount: number }>;
+    }
+  ) {
+    const response = await api.post(`/products/${productId}/validate-packaging`, payload);
+    return response.data.data;
+  },
 };
 
 export default productService;

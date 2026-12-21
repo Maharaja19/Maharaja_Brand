@@ -1,12 +1,10 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Link } from 'react-router-dom';
-import { Search, Filter, ChevronDown, X, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Search, Filter, X, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '../components/ui/Button';
-import { Image } from '../components/ui/Image';
 import { Badge } from '../components/ui/Badge';
-import { productService, ProductFilters } from '../../services/productService';
-import { useLanguageStore } from '../../store/languageStore';
-import { formatCurrency, getCategoryLabel } from '../../lib/utils';
+import { productService, ProductFilters } from '../services/productService';
+import { useLanguageStore } from '../store/languageStore';
+import { cn, getCategoryLabel } from '../lib/utils';
 import { ProductCard } from '../components/products/ProductCard';
 import type { Product, ProductCategory, Language } from '@maharaja-brands/shared';
 
@@ -37,7 +35,7 @@ export function Products() {
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
+  const [page] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [filters, setFilters] = useState<ProductFilters>({
     page: 1,

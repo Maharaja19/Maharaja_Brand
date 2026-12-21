@@ -1,6 +1,8 @@
 import { Link } from 'react-router-dom';
+import { useEffect } from 'react';
 import { Facebook, Instagram, MessageCircle, MapPin, Phone, Mail, Clock } from 'lucide-react';
 import { useLanguageStore } from '../../store/languageStore';
+import { useShopSettingsStore } from '../../store/shopSettingsStore';
 import type { Language } from '@maharaja-brands/shared';
 
 const FOOTER_LINKS = {
@@ -23,25 +25,29 @@ const FOOTER_LINKS = {
   ],
 };
 
-const SHOP_INFO = {
-  name: { ta: 'மகாராஜா பிராண்ட்', en: 'Maharaja Brands' },
-  tagline: { ta: 'தரமான மளிகை & பலசரக்கு', en: 'Quality Spices & Groceries' },
-  owner: 'M.முருகலெட்சுமி',
-  phone: '9486611573',
-  email: 'n.murugakumar11573@gmail.com',
-  address: {
-    ta: '2/49, நடுத்தெரு, ஜெ.ஜெ. நகர், உடன்குடி, தூத்துக்குடி மாவட்டம், தமிழ்நாடு - 628203',
-    en: '2/49, Middle Street, JJ Nagar, Udangudi, Thoothukudi District, Tamil Nadu - 628203',
-  },
-  hours: {
-    ta: 'நாள் முழுவதும்: 8:00 AM - 9:00 PM',
-    en: 'Daily: 8:00 AM - 9:00 PM',
-  },
+const SHOP_HOURS = {
+  ta: 'நாள் முழுவதும்: 8:00 AM - 9:00 PM',
+  en: 'Daily: 8:00 AM - 9:00 PM',
 };
 
 export function Footer() {
   const { language } = useLanguageStore();
+  const { settings, fetchSettings } = useShopSettingsStore();
   const lang = language as Language;
+
+  useEffect(() => {
+    fetchSettings();
+  }, [fetchSettings]);
+
+  const addressText = [
+    settings.address.line1,
+    settings.address.line2,
+    settings.address.city,
+    settings.address.state,
+    settings.address.pincode,
+  ].filter(Boolean).join(', ');
+  const shopName = settings.name[lang] || 'Maharaja Brands';
+  const shopTagline = settings.tagline?.[lang] || '';
 
   return (
     <footer className="bg-primary text-white" role="contentinfo">
@@ -52,8 +58,8 @@ export function Footer() {
             <div className="flex items-center gap-3">
               <img src="/shop-logo.png" alt="Maharaja Brands Logo" className="w-16 h-16 rounded-xl border-2 border-gold-500 p-1 bg-white" />
               <div>
-                <h2 className="text-2xl font-extrabold">{SHOP_INFO.name[lang]}</h2>
-                <p className="text-gold-200 font-semibold uppercase tracking-wider text-sm">{SHOP_INFO.tagline[lang]}</p>
+                <h2 className="text-2xl font-extrabold">{shopName}</h2>
+                <p className="text-gold-200 font-semibold uppercase tracking-wider text-sm">{shopTagline}</p>
               </div>
             </div>
             <p className="text-gray-300 text-base leading-relaxed max-w-xs">
@@ -68,9 +74,11 @@ export function Footer() {
               <a href="https://instagram.com" target="_blank" rel="noopener noreferrer" className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center hover:bg-gold-500 hover:text-primary transition-colors">
                 <Instagram className="w-5 h-5" />
               </a>
-              <a href={`https://wa.me/91${SHOP_INFO.phone}`} target="_blank" rel="noopener noreferrer" className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center hover:bg-gold-500 hover:text-primary transition-colors">
-                <MessageCircle className="w-5 h-5" />
-              </a>
+              {settings.phone && (
+                <a href={`https://wa.me/91${settings.phone}`} target="_blank" rel="noopener noreferrer" className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center hover:bg-gold-500 hover:text-primary transition-colors">
+                  <MessageCircle className="w-5 h-5" />
+                </a>
+              )}
             </div>
           </div>
 
@@ -102,21 +110,27 @@ export function Footer() {
           <div>
             <h3 className="font-bold text-lg mb-4 text-gold-300">{language === 'ta' ? 'தொடர்பு & நேரம்' : 'Contact & Hours'}</h3>
             <div className="space-y-4 text-gray-300">
-              <div className="flex items-start gap-3">
-                <MapPin className="w-5 h-5 text-gold-400 mt-0.5 flex-shrink-0" />
-                <address className="not-italic text-sm leading-relaxed">{SHOP_INFO.address[lang]}</address>
-              </div>
-              <a href={`tel:${SHOP_INFO.phone}`} className="flex items-center gap-3 text-gray-300 hover:text-gold-400 transition-colors">
-                <Phone className="w-5 h-5 text-gold-400 flex-shrink-0" />
-                <span>{SHOP_INFO.phone}</span>
-              </a>
-              <a href={`mailto:${SHOP_INFO.email}`} className="flex items-center gap-3 text-gray-300 hover:text-gold-400 transition-colors">
-                <Mail className="w-5 h-5 text-gold-400 flex-shrink-0" />
-                <span>{SHOP_INFO.email}</span>
-              </a>
+              {addressText && (
+                <div className="flex items-start gap-3">
+                  <MapPin className="w-5 h-5 text-gold-400 mt-0.5 flex-shrink-0" />
+                  <address className="not-italic text-sm leading-relaxed">{addressText}</address>
+                </div>
+              )}
+              {settings.phone && (
+                <a href={`tel:${settings.phone}`} className="flex items-center gap-3 text-gray-300 hover:text-gold-400 transition-colors">
+                  <Phone className="w-5 h-5 text-gold-400 flex-shrink-0" />
+                  <span>{settings.phone}</span>
+                </a>
+              )}
+              {settings.email && (
+                <a href={`mailto:${settings.email}`} className="flex items-center gap-3 text-gray-300 hover:text-gold-400 transition-colors">
+                  <Mail className="w-5 h-5 text-gold-400 flex-shrink-0" />
+                  <span>{settings.email}</span>
+                </a>
+              )}
               <div className="flex items-center gap-3 pt-2">
                 <Clock className="w-5 h-5 text-gold-400 flex-shrink-0" />
-                <span className="text-sm">{SHOP_INFO.hours[lang]}</span>
+                <span className="text-sm">{SHOP_HOURS[lang]}</span>
               </div>
             </div>
           </div>
@@ -125,10 +139,10 @@ export function Footer() {
         {/* Bottom Bar */}
         <div className="border-t border-white/10 mt-12 pt-8 flex flex-col md:flex-row justify-between items-center gap-4">
           <p className="text-gray-400 text-sm">
-            © {new Date().getFullYear()} <strong>{SHOP_INFO.name[lang]}</strong>. {language === 'ta' ? 'அனைத்து உரிமைகளும் பாதுகாக்கப்பட்டவை.' : 'All rights reserved.'}
+            © {new Date().getFullYear()} <strong>{shopName}</strong>. {language === 'ta' ? 'அனைத்து உரிமைகளும் பாதுகாக்கப்பட்டவை.' : 'All rights reserved.'}
           </p>
           <p className="text-gray-400 text-sm">
-            {SHOP_INFO.owner} • {SHOP_INFO.address[lang].split(',')[1]?.trim() || 'Udangudi'} • {language === 'ta' ? 'தொலைபேசி' : 'Phone'}: {SHOP_INFO.phone}
+            {settings.address.city}{settings.phone ? ` • ${language === 'ta' ? 'தொலைபேசி' : 'Phone'}: ${settings.phone}` : ''}
           </p>
         </div>
       </div>
