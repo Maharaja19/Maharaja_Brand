@@ -1,6 +1,7 @@
 import { ClientSession, Types } from 'mongoose';
 import { StockLevelModel, InventoryMovementModel, ProductModel } from '../models';
 import { ProductVariant } from '@maharaja-brands/shared';
+import { AppError } from '../middleware/errorHandler';
 
 function toOrderObjectId(orderId: string): Types.ObjectId {
   if (!Types.ObjectId.isValid(orderId)) {
@@ -124,7 +125,7 @@ export async function reserveStock(params: ReserveStockParams, externalSession?:
     );
 
     if (!stockLevel) {
-      throw new Error(`Insufficient stock for variant ${params.variantId}`);
+      throw new AppError(400, 'OUT_OF_STOCK', `Insufficient stock for variant ${params.variantId}`);
     }
 
     await InventoryMovementModel.create([{

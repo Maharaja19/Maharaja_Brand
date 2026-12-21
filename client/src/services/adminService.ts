@@ -60,6 +60,16 @@ export const adminService = {
     const res = await adminApi.put(`/products/${id}`, payload);
     return res.data.data;
   },
+  async getImageUploadStatus() {
+    const res = await adminApi.get('/products/images/status');
+    return res.data.data as { provider: string; configured: boolean };
+  },
+  async uploadProductImage(id: string, file: File) {
+    const res = await adminApi.post(`/products/${id}/images`, file, {
+      headers: { 'Content-Type': file.type },
+    });
+    return res.data.data;
+  },
 
   // Inventory
   async getStockLevels(lowStock = false) {

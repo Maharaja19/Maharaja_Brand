@@ -1,4 +1,4 @@
-import { Router, Request, Response, NextFunction, RequestHandler } from 'express';
+import express, { Router, Request, Response, NextFunction, RequestHandler } from 'express';
 import { param } from 'express-validator';
 import { validateRequest } from '../middleware/validation';
 import {
@@ -12,6 +12,8 @@ import {
   getCategories,
   validateProductPackaging,
   getImageUploadStatus,
+  uploadProductImage,
+  deleteProductImage,
 } from '../controllers/products';
 import { authenticateAdmin, requirePermission } from '../middleware/auth';
 
@@ -37,5 +39,7 @@ router.post('/', authenticateAdmin, requirePermission('products:write'), asyncHa
 router.put('/:id', authenticateAdmin, requirePermission('products:write'), param('id').isMongoId(), validateRequest, asyncHandler(updateProduct));
 router.delete('/:id', authenticateAdmin, requirePermission('products:delete'), param('id').isMongoId(), validateRequest, asyncHandler(deleteProduct));
 router.patch('/:id/toggle', authenticateAdmin, requirePermission('products:write'), param('id').isMongoId(), validateRequest, asyncHandler(toggleProductStatus));
+router.post('/:id/images', authenticateAdmin, requirePermission('products:write'), param('id').isMongoId(), validateRequest, express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '5mb' }), asyncHandler(uploadProductImage));
+router.delete('/:id/images', authenticateAdmin, requirePermission('products:write'), param('id').isMongoId(), validateRequest, asyncHandler(deleteProductImage));
 
 export default router;

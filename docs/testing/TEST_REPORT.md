@@ -1,11 +1,11 @@
 # Maharaja Brands 2.0 — Test & Verification Report
 
-**Last Verified Run:** 2026-12-21 (Phase 1, Batch 6)
+**Last Verified Run:** 2026-12-21 (Phase 1 Go-Live Readiness)
 **Authoritative Requirements:** [SRS.md §12–13](../requirements/SRS.md)
 
 ---
 
-## 1. Verified Checks (2026-12-21 — Post-Batch 6)
+## 1. Verified Checks (2026-12-21 — Post-Batch 7)
 
 | Workspace / Check | Command Executed | Result | Observed Evidence |
 |-------------------|------------------|--------|-------------------|
@@ -18,12 +18,13 @@
 | `server/src/test/orders.test.ts` | `vitest run` (`MongoMemoryReplSet`, local `mongod.exe`) | **PASSED (17/17)** | `6.24s` |
 | `server/src/test/batch1.regression.test.ts` | `vitest run` (`MongoMemoryReplSet`, local `mongod.exe`) | **PASSED (8/8)** | Real MongoDB transactions verified. |
 | `server/src/test/batch2.auth.test.ts` | `vitest run` (`MongoMemoryReplSet`, local `mongod.exe`) | **PASSED (7/7)** | Customer & admin token revocation verified. |
-| `server/src/test/batch3.products-inventory.test.ts` | `vitest run` (`MongoMemoryReplSet`, local `mongod.exe`) | **PASSED (5/5)** | Wholesale packaging & stock sync verified. |
+| `server/src/test/batch3.products-inventory.test.ts` | `vitest run` (`MongoMemoryReplSet`, local `mongod.exe`) | **PASSED (6/6)** | Wholesale packaging, stock sync, and Cloudinary image upload config/magic-byte/auth validation. |
 | `server/src/test/batch4.orders-operations.test.ts` | `vitest run` (`MongoMemoryReplSet`, local `mongod.exe`) | **PASSED (6/6)** | Order sources, RBAC, modification requests, cart sale price & packaging. |
 | `server/src/test/batch5.security-audit.test.ts` | `vitest run` (`MongoMemoryReplSet`, local `mongod.exe`) | **PASSED (7/7)** | Razorpay webhook raw-body HMAC, idempotency, concurrent duplicate handling (no `500`/double deduction), failed-event retry reclaim, order/amount mismatch rejection, `validateEnv()` production secret enforcement, audit metadata redaction, owner-only read-only `/api/audit`, Mongoose append-only mutation guards. |
-| `server/src/test/auth.test.ts` | `vitest run` (`MongoMemoryReplSet`, local `mongod.exe`) | **PASSED (12/12)** | `2.74s` |
-| `server/src/test/products.test.ts` | `vitest run` (`MongoMemoryReplSet`, local `mongod.exe`) | **PASSED (12/12)** | Included in 9-suite run. |
-| `server/src/test/cart.test.ts` | `vitest run` (`MongoMemoryReplSet`, local `mongod.exe`) | **PASSED (17/17)** | `3.14s` |
-| **Combined 9-suite run (ALL server tests)** | `vitest run` (`MongoMemoryReplSet`, local `mongod.exe`) | **PASSED (91/91)** | `Test Files 9 passed (9) | Tests 91 passed (91) | Duration 56.37s`. |
+| `server/src/test/batch7.e2e-integration.test.ts` | `vitest run` (`MongoMemoryReplSet`, local `mongod.exe`) | **PASSED (2/2)** | `2.17s`: Full Express middleware stack customer E2E + concurrent oversell prevention (`[201, 400]`) + Razorpay webhook HMAC. |
+| `server/src/test/auth.test.ts` | `vitest run` (`MongoMemoryReplSet`, local `mongod.exe`) | **PASSED (12/12)** | `1.77s` |
+| `server/src/test/products.test.ts` | `vitest run` (`MongoMemoryReplSet`, local `mongod.exe`) | **PASSED (12/12)** | Included in 10-suite run. |
+| `server/src/test/cart.test.ts` | `vitest run` (`MongoMemoryReplSet`, local `mongod.exe`) | **PASSED (17/17)** | Included in 10-suite run. |
+| **Combined 10-suite run (ALL server tests)** | `vitest run` (`MongoMemoryReplSet`, local `mongod.exe`) | **PASSED (94/94)** | `Test Files 10 passed (10) | Tests 94 passed (94) | Duration 45.78s`. |
 | Live SMS / OTP Delivery | — | **BLOCKED (No Provider)** | Returns `503 SMS_NOT_CONFIGURED` until SMS/DLT credentials configured. |
 | Live Cloudinary Image Upload | — | **BLOCKED (No Route/Verification)** | Status endpoint reports config boolean; multipart upload endpoint not yet mounted/verified. |

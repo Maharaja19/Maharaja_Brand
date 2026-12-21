@@ -403,4 +403,63 @@ describe('Phase 1 Batch 3 — Products, Wholesale Packaging & Inventory Consiste
     expect(afterCancel2?.available).toBe(4000);
     expect(afterCancel2?.reserved).toBe(0);
   });
+
+  it('validates product image upload config, magic bytes, and authorization', async () => {
+    const product = await ProductModel.create({
+      name: { ta: 'சீரகம்', en: 'Cumin' },
+      description: { ta: 'சீரகம்', en: 'Cumin seeds' },
+      category: 'spices',
+      createdBy: adminId,
+      updatedBy: adminId,
+      variants: [{
+        size: '100g',
+        unit: 'g',
+        sku: 'CUM-IMG-100G',
+        price: { regular: { amount: 60, currency: 'INR' } },
+        stock: 10,
+        isActive: true,
+      }],
+      isActive: true,
+    });
+
+    const customerToken = generateAccessToken({ id: new Types.ObjectId().toHexString(), type: 'user', tokenVersion: 0 });
+
+    // Customer blocked (401)
+    await request(app)
+      .post(`/api/products/${product.id}/images`)
+      .set('Authorization', `Bearer ${customerToken}`)
+      .set('Content-Type', 'image/png')
+      .send(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]))
+      .expect(401);
+
+    // Unconfigured Cloudinary returns 503 CLOUDINARY_NOT_CONFIGURED
+    const { env } = await import('../config/env');
+    const prevCloud = { ...env.cloudinary };
+    env.cloudinary.cloudName = '';
+    env.cloudinary.apiKey = '';
+    env.cloudinary.apiSecret = '';
+
+    await request(app)
+      .post(`/api/products/${product.id}/images`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Content-Type', 'image/png')
+      .send(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]))
+      .expect(503);
+
+    // When configured, spoofed magic bytes are rejected (400)
+    env.cloudinary.cloudName = 'test-cloud';
+    env.cloudinary.apiKey = 'test-key';
+    env.cloudinary.apiSecret = 'test-secret';
+
+    await request(app)
+      .post(`/api/products/${product.id}/images`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Content-Type', 'image/png')
+      .send(Buffer.from('not-actually-a-png-file'))
+      .expect(400);
+
+    env.cloudinary.cloudName = prevCloud.cloudName;
+    env.cloudinary.apiKey = prevCloud.apiKey;
+    env.cloudinary.apiSecret = prevCloud.apiSecret;
+  });
 });

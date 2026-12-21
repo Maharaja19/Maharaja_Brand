@@ -6,12 +6,20 @@ import { AppError } from '../middleware/errorHandler';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { initializeStockLevel } from '../services/inventory';
 import { validatePackagingBreakdown, MeasurementUnit, PackagingOptionConfig } from '../utils/packaging';
-import { isCloudinaryConfigured } from '../services/cloudinary';
+import { isCloudinaryConfigured, uploadImage, deleteImage } from '../services/cloudinary';
+import { recordAuditLog } from '../services/audit';
 
 function toPublicProduct(doc: Record<string, unknown>) {
-  const { createdBy: _cb, updatedBy: _ub, ...publicFields } = doc;
+  const { createdBy: _cb, updatedBy: _ub, variants, ...publicFields } = doc;
+  const normalizedVariants = Array.isArray(variants)
+    ? variants.map((v: Record<string, unknown>) => ({
+        ...v,
+        id: v._id ? String(v._id) : v.id,
+      }))
+    : variants;
   return {
     ...publicFields,
+    ...(normalizedVariants !== undefined && { variants: normalizedVariants }),
     id: doc._id ? String(doc._id) : doc.id,
   };
 }
@@ -284,5 +292,154 @@ export async function getImageUploadStatus(_req: AuthenticatedRequest, res: Resp
       provider: 'cloudinary',
       configured: isCloudinaryConfigured(),
     },
+  });
+}
+
+const ALLOWED_IMAGE_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+function isValidImageMagicBytes(buf: Buffer, mime: string): boolean {
+  if (buf.length < 12) return false;
+  if (mime === 'image/jpeg') {
+    return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  }
+  if (mime === 'image/png') {
+    return buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  }
+  if (mime === 'image/webp') {
+    return buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP';
+  }
+  return false;
+}
+
+export async function uploadProductImage(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const { id } = req.params;
+  if (!Types.ObjectId.isValid(id)) {
+    throw new AppError(400, 'INVALID_ID', 'Invalid product ID');
+  }
+
+  if (!isCloudinaryConfigured()) {
+    throw new AppError(503, 'CLOUDINARY_NOT_CONFIGURED', 'Image upload provider is not configured');
+  }
+
+  const product = await ProductModel.findById(id);
+  if (!product) {
+    throw new AppError(404, 'PRODUCT_NOT_FOUND', 'Product not found');
+  }
+
+  let buffer: Buffer;
+  let mimeType = '';
+  let isPrimary = false;
+
+  if (Buffer.isBuffer(req.body)) {
+    buffer = req.body;
+    mimeType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    isPrimary = req.query.isPrimary === 'true';
+  } else if (req.body && typeof req.body === 'object' && typeof (req.body as { dataUrl?: unknown }).dataUrl === 'string') {
+    const rawDataUrl = (req.body as { dataUrl: string; isPrimary?: boolean }).dataUrl;
+    isPrimary = Boolean((req.body as { isPrimary?: boolean }).isPrimary);
+    const match = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/i.exec(rawDataUrl);
+    if (!match) {
+      throw new AppError(400, 'INVALID_IMAGE_FORMAT', 'Image must be a valid JPEG, PNG, or WebP base64 data URL');
+    }
+    mimeType = match[1].toLowerCase();
+    buffer = Buffer.from(match[2], 'base64');
+  } else {
+    throw new AppError(400, 'IMAGE_REQUIRED', 'Image binary body or base64 dataUrl is required');
+  }
+
+  if (!ALLOWED_IMAGE_MIME.has(mimeType)) {
+    throw new AppError(400, 'INVALID_IMAGE_TYPE', 'Only JPEG, PNG, and WebP images are allowed');
+  }
+  if (buffer.length === 0 || buffer.length > MAX_IMAGE_BYTES) {
+    throw new AppError(400, 'INVALID_IMAGE_SIZE', 'Image size must be between 1 byte and 5 MB');
+  }
+  if (!isValidImageMagicBytes(buffer, mimeType)) {
+    throw new AppError(400, 'INVALID_IMAGE_CONTENT', 'File contents do not match the declared image type');
+  }
+
+  const uploaded = await uploadImage(buffer, {
+    folder: `maharaja-brands/products/${id}`,
+  });
+
+  if (isPrimary) {
+    await ProductModel.updateOne(
+      { _id: id },
+      { $set: { 'images.$[].isPrimary': false } }
+    );
+  }
+  const updatedProduct = await ProductModel.findByIdAndUpdate(
+    id,
+    {
+      $push: {
+        images: {
+          url: uploaded.secure_url,
+          alt: product.name.en,
+          isPrimary: product.images.length === 0 || isPrimary,
+          sortOrder: product.images.length,
+        },
+      },
+      $set: { updatedBy: req.admin?.id || 'system' },
+    },
+    { new: true }
+  );
+
+  await recordAuditLog({
+    actorId: req.admin!.id,
+    actorRole: 'admin',
+    actorName: req.admin!.name,
+    action: 'product.image.upload',
+    resourceType: 'product',
+    resourceId: id,
+    metadata: { publicId: uploaded.public_id },
+    req,
+  });
+
+  res.status(201).json({
+    success: true,
+    data: updatedProduct,
+  });
+}
+
+export async function deleteProductImage(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const { id } = req.params;
+  const publicId = typeof req.body?.publicId === 'string'
+    ? req.body.publicId
+    : (typeof req.query.publicId === 'string' ? req.query.publicId : '');
+
+  if (!Types.ObjectId.isValid(id)) {
+    throw new AppError(400, 'INVALID_ID', 'Invalid product ID');
+  }
+  if (!publicId.trim()) {
+    throw new AppError(400, 'PUBLIC_ID_REQUIRED', 'Image publicId is required');
+  }
+  if (!isCloudinaryConfigured()) {
+    throw new AppError(503, 'CLOUDINARY_NOT_CONFIGURED', 'Image upload provider is not configured');
+  }
+
+  const product = await ProductModel.findById(id);
+  if (!product) {
+    throw new AppError(404, 'PRODUCT_NOT_FOUND', 'Product not found');
+  }
+
+  await deleteImage(publicId.trim());
+  product.images = product.images.filter(img => !img.url.includes(publicId.trim()));
+  product.updatedBy = req.admin?.id || 'system';
+  await product.save();
+
+  await recordAuditLog({
+    actorId: req.admin!.id,
+    actorRole: 'admin',
+    actorName: req.admin!.name,
+    action: 'product.image.delete',
+    resourceType: 'product',
+    resourceId: id,
+    metadata: { publicId: publicId.trim() },
+    req,
+  });
+
+  res.json({
+    success: true,
+    data: product,
   });
 }

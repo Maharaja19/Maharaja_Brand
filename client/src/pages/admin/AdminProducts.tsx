@@ -16,6 +16,7 @@ interface ProductRow {
 export function AdminProducts() {
   const { hasPermission } = useAdminAuthStore();
   const [products, setProducts] = useState<ProductRow[]>([]);
+  const [cloudinaryReady, setCloudinaryReady] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState<string | null>(null);
 
@@ -24,6 +25,10 @@ export function AdminProducts() {
     try {
       const res = await adminService.getProducts(1, 100);
       setProducts(res.data || []);
+      if (hasPermission('products:write')) {
+        const status = await adminService.getImageUploadStatus().catch(() => ({ configured: false }));
+        setCloudinaryReady(Boolean(status.configured));
+      }
     } catch {
       setFeedback('Failed to load products.');
     } finally {
@@ -45,9 +50,28 @@ export function AdminProducts() {
     }
   };
 
+  const handleImageUpload = async (productId: string, file: File | undefined) => {
+    if (!file) return;
+    try {
+      await adminService.uploadProductImage(productId, file);
+      setFeedback('Product image uploaded.');
+      await load();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message;
+      setFeedback(msg || 'Image upload failed.');
+    }
+  };
+
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-bold text-primary">Products</h1>
+      <div className="flex items-center justify-between">
+        <h1 className="text-2xl font-bold text-primary">Products</h1>
+        {cloudinaryReady !== null && (
+          <Badge variant={cloudinaryReady ? 'success' : 'warning'}>
+            {cloudinaryReady ? 'Cloudinary Ready' : 'Cloudinary Not Configured'}
+          </Badge>
+        )}
+      </div>
       {feedback && <div className="p-3 rounded-lg bg-primary/5 text-primary text-sm">{feedback}</div>}
       {loading ? (
         <p className="text-sm text-text-muted">Loading products...</p>
@@ -82,10 +106,19 @@ export function AdminProducts() {
                     <Badge variant={p.isActive ? 'success' : 'danger'}>{p.isActive ? 'Active' : 'Inactive'}</Badge>
                   </td>
                   {hasPermission('products:write') && (
-                    <td className="p-3">
+                    <td className="p-3 space-y-2">
                       <Button size="sm" variant="outline" onClick={() => toggleActive(p)}>
                         {p.isActive ? 'Deactivate' : 'Activate'}
                       </Button>
+                      <label className="block text-xs text-primary cursor-pointer underline">
+                        Upload Image
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          className="hidden"
+                          onChange={(e) => handleImageUpload(p.id, e.target.files?.[0])}
+                        />
+                      </label>
                     </td>
                   )}
                 </tr>
