@@ -39,8 +39,49 @@ export interface IOrderTimelineEvent extends Document {
   metadata?: Record<string, unknown>;
 }
 
+export type OrderSource = 'WEBSITE' | 'WHATSAPP' | 'PHONE_CALL' | 'WALK_IN';
+
+export interface IOrderActor {
+  id: string;
+  role: 'customer' | 'admin' | 'system';
+  name: string;
+}
+
+export interface IOrderNote {
+  authorId: string;
+  authorName: string;
+  text: string;
+  createdAt: Date;
+}
+
+export interface IPaymentRecord {
+  method: PaymentMethod | 'cash' | 'bank_transfer';
+  amount: Money;
+  reference?: string;
+  recordedBy: string;
+  recordedByName: string;
+  recordedAt: Date;
+  note?: string;
+}
+
+export interface IModificationRequest {
+  requestedBy: string;
+  requestedByName: string;
+  requestedAt: Date;
+  message: string;
+  status: 'pending' | 'approved' | 'rejected';
+  previousSubtotal: Money;
+  previousTotal: Money;
+  resolvedBy?: string;
+  resolvedAt?: Date;
+  resolutionNote?: string;
+}
+
 export interface IOrder extends Document {
   orderNumber: string;
+  source: OrderSource;
+  createdBy?: IOrderActor;
+  updatedBy?: IOrderActor;
   userId: Types.ObjectId;
   userName: string;
   userPhone: string;
@@ -61,6 +102,9 @@ export interface IOrder extends Document {
   deliveryAddress?: Address;
   pickupAddress?: Address;
   deliveryInstructions?: string;
+  notes: IOrderNote[];
+  paymentRecords: IPaymentRecord[];
+  modificationRequests: IModificationRequest[];
   timeline: IOrderTimelineEvent[];
   verification: {
     paymentVerified: boolean;
@@ -167,8 +211,47 @@ const VerificationSchema = new Schema({
   addressVerifiedBy: { type: String },
 }, { _id: false });
 
+const OrderActorSchema = new Schema<IOrderActor>({
+  id: { type: String, required: true },
+  role: { type: String, required: true, enum: ['customer', 'admin', 'system'] },
+  name: { type: String, required: true, trim: true },
+}, { _id: false });
+
+const OrderNoteSchema = new Schema<IOrderNote>({
+  authorId: { type: String, required: true },
+  authorName: { type: String, required: true, trim: true },
+  text: { type: String, required: true, trim: true },
+  createdAt: { type: Date, required: true, default: Date.now },
+}, { _id: true, timestamps: false });
+
+const PaymentRecordSchema = new Schema<IPaymentRecord>({
+  method: { type: String, required: true, enum: ['upi', 'card', 'netbanking', 'wallet', 'cod', 'cash', 'bank_transfer'] },
+  amount: { type: MoneySchema, required: true },
+  reference: { type: String, trim: true },
+  recordedBy: { type: String, required: true },
+  recordedByName: { type: String, required: true, trim: true },
+  recordedAt: { type: Date, required: true, default: Date.now },
+  note: { type: String, trim: true },
+}, { _id: true, timestamps: false });
+
+const ModificationRequestSchema = new Schema<IModificationRequest>({
+  requestedBy: { type: String, required: true },
+  requestedByName: { type: String, required: true, trim: true },
+  requestedAt: { type: Date, required: true, default: Date.now },
+  message: { type: String, required: true, trim: true },
+  status: { type: String, required: true, enum: ['pending', 'approved', 'rejected'], default: 'pending' },
+  previousSubtotal: { type: MoneySchema, required: true },
+  previousTotal: { type: MoneySchema, required: true },
+  resolvedBy: { type: String },
+  resolvedAt: { type: Date },
+  resolutionNote: { type: String, trim: true },
+}, { _id: true, timestamps: false });
+
 const OrderSchema = new Schema<IOrder>({
   orderNumber: { type: String, required: true, unique: true, uppercase: true, trim: true },
+  source: { type: String, required: true, enum: ['WEBSITE', 'WHATSAPP', 'PHONE_CALL', 'WALK_IN'], default: 'WEBSITE' },
+  createdBy: { type: OrderActorSchema },
+  updatedBy: { type: OrderActorSchema },
   userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
   userName: { type: String, required: true, trim: true },
   userPhone: { type: String, required: true, trim: true },
@@ -193,6 +276,9 @@ const OrderSchema = new Schema<IOrder>({
   deliveryAddress: { type: AddressSchema },
   pickupAddress: { type: AddressSchema },
   deliveryInstructions: { type: String, trim: true },
+  notes: { type: [OrderNoteSchema], default: [] },
+  paymentRecords: { type: [PaymentRecordSchema], default: [] },
+  modificationRequests: { type: [ModificationRequestSchema], default: [] },
   timeline: { type: [OrderTimelineEventSchema], default: [] },
   verification: { type: VerificationSchema, default: {} },
   confirmedAt: { type: Date },

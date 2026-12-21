@@ -194,6 +194,71 @@ export const adminVerifyOrderSchema = z.object({
   action: z.enum(['verify-payment', 'contact-customer', 'verify-address', 'confirm']),
 });
 
+export const modificationRequestSchema = z.object({
+  message: z.string().trim().min(3).max(1000),
+});
+
+export const resolveModificationRequestSchema = z.object({
+  decision: z.enum(['approved', 'rejected']),
+  resolutionNote: z.string().trim().max(500).optional(),
+});
+
+export const orderSourceSchema = z.enum(['WEBSITE', 'WHATSAPP', 'PHONE_CALL', 'WALK_IN']);
+
+export const createStaffOrderSchema = z.object({
+  source: orderSourceSchema,
+  customerId: z.string().regex(/^[0-9a-fA-F]{24}$/).optional(),
+  customerPhone: z.string().min(10).max(20).optional(),
+  customerName: z.string().trim().min(1).max(100).optional(),
+  items: z.array(z.object({
+    productId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+    variantId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+    quantity: z.number().int().min(1).max(100),
+    packaging: validatePackagingSchema.optional(),
+  })).min(1),
+  deliveryType: z.enum(['delivery', 'pickup']),
+  deliveryAddress: addressSchema.optional(),
+  pickupAddress: addressSchema.optional(),
+  deliveryCharge: z.number().min(0).max(100000).optional(),
+  discount: z.number().min(0).max(1000000).optional(),
+  deliveryInstructions: z.string().max(500).optional(),
+  paymentMethod: z.enum(['upi', 'card', 'netbanking', 'wallet', 'cod']),
+  note: z.string().max(500).optional(),
+}).refine(
+  (data) => Boolean(data.customerId) || Boolean(data.customerPhone),
+  { message: 'Either customerId or customerPhone must be provided' }
+);
+
+export const updateOrderChargesSchema = z.object({
+  deliveryCharge: z.number().min(0).max(100000).optional(),
+  discount: z.number().min(0).max(1000000).optional(),
+  note: z.string().max(500).optional(),
+}).refine(
+  (data) => data.deliveryCharge !== undefined || data.discount !== undefined,
+  { message: 'At least one of deliveryCharge or discount must be provided' }
+);
+
+export const addOrderNoteSchema = z.object({
+  text: z.string().trim().min(1).max(1000),
+});
+
+export const recordPaymentSchema = z.object({
+  method: z.enum(['upi', 'card', 'netbanking', 'wallet', 'cod', 'cash', 'bank_transfer']),
+  amount: z.number().positive(),
+  reference: z.string().trim().max(120).optional(),
+  note: z.string().trim().max(500).optional(),
+});
+
+export const editOrderItemsSchema = z.object({
+  items: z.array(z.object({
+    productId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+    variantId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+    quantity: z.number().int().min(1).max(100),
+    packaging: validatePackagingSchema.optional(),
+  })).min(1),
+  note: z.string().trim().max(500).optional(),
+});
+
 export const deliverySettingsSchema = z.object({
   enabled: z.boolean(),
   charge: moneySchema,

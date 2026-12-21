@@ -1,12 +1,28 @@
 import { Request, Response } from 'express';
 import { Types } from 'mongoose';
-import { OrderModel, ProductModel, StockLevelModel } from '../models';
-import { createOrderSchema, createRazorpayOrderSchema, verifyPaymentSchema, updateOrderStatusSchema, adminVerifyOrderSchema } from '../validators/schemas';
+import { OrderModel, ProductModel, StockLevelModel, InventoryMovementModel, UserModel } from '../models';
+import {
+  createOrderSchema,
+  createRazorpayOrderSchema,
+  verifyPaymentSchema,
+  updateOrderStatusSchema,
+  adminVerifyOrderSchema,
+  createStaffOrderSchema,
+  updateOrderChargesSchema,
+  addOrderNoteSchema,
+  recordPaymentSchema,
+  editOrderItemsSchema,
+  modificationRequestSchema,
+  resolveModificationRequestSchema,
+} from '../validators/schemas';
 import { AppError } from '../middleware/errorHandler';
 import { createOrder, updateOrderPayment, verifyPayment, contactCustomer, verifyAddress, confirmOrder, updateOrderStatus, cancelOrder, getOrderById, getOrdersByUser, getOrders, getOrderStats } from '../services/order';
+import { reserveStock, releaseStock } from '../services/inventory';
+import { convertMongooseOrder } from '../utils/converters';
+import { normalizeIndianPhone } from '../utils/phone';
 import { createRazorpayOrder, verifyPaymentSignature } from '../services/razorpay';
 import { AuthenticatedRequest } from '../middleware/auth';
-import { Money } from '@maharaja-brands/shared';
+import { Money, Permission } from '@maharaja-brands/shared';
 import {
   validatePackagingBreakdown,
   MeasurementUnit,
@@ -381,9 +397,14 @@ export async function adminGetOrders(req: AuthenticatedRequest, res: Response): 
   const filters = {
     status: req.query.status ? (req.query.status as string).split(',') as OrderStatus[] : undefined,
     paymentStatus: req.query.paymentStatus ? (req.query.paymentStatus as string).split(',') as PaymentStatus[] : undefined,
+    source: req.query.source ? (req.query.source as string).split(',') : undefined,
+    deliveryType: (req.query.deliveryType === 'delivery' || req.query.deliveryType === 'pickup' ? req.query.deliveryType : undefined) as 'delivery' | 'pickup' | undefined,
+    search: typeof req.query.search === 'string' ? req.query.search : undefined,
     userId: req.query.userId as string,
     dateFrom: req.query.dateFrom ? new Date(req.query.dateFrom as string) : undefined,
     dateTo: req.query.dateTo ? new Date(req.query.dateTo as string) : undefined,
+    sortBy: (['createdAt', 'total', 'orderNumber'].includes(String(req.query.sortBy)) ? req.query.sortBy : undefined) as 'createdAt' | 'total' | 'orderNumber' | undefined,
+    sortOrder: (req.query.sortOrder === 'asc' || req.query.sortOrder === 'desc' ? req.query.sortOrder : undefined) as 'asc' | 'desc' | undefined,
     page: parseInt(req.query.page as string) || 1,
     limit: parseInt(req.query.limit as string) || 20,
   };
@@ -454,6 +475,18 @@ export async function adminVerifyOrderAction(req: AuthenticatedRequest, res: Res
     throw new AppError(400, 'INVALID_ID', 'Invalid order ID');
   }
 
+  // Enforce per-action permission so Mother/staff can contact customers & verify addresses without payment-verification rights
+  const actionPermissionMap: Record<string, Permission> = {
+    'verify-payment': 'orders:verify-payment',
+    'contact-customer': 'orders:contact-customer',
+    'verify-address': 'orders:verify-address',
+    confirm: 'orders:confirm',
+  };
+  const requiredPerm = actionPermissionMap[action];
+  if (!requiredPerm || !req.admin!.permissions.includes(requiredPerm)) {
+    throw new AppError(403, 'FORBIDDEN', `Missing required permission: ${requiredPerm}`);
+  }
+
   let order;
   switch (action) {
     case 'verify-payment':
@@ -479,6 +512,444 @@ export async function adminVerifyOrderAction(req: AuthenticatedRequest, res: Res
   res.json({
     success: true,
     data: order,
+  });
+}
+
+export async function adminCreateOrder(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const data = createStaffOrderSchema.parse(req.body);
+
+  let customer = null;
+  if (data.customerId) {
+    customer = await UserModel.findById(data.customerId);
+    if (!customer) {
+      throw new AppError(404, 'CUSTOMER_NOT_FOUND', 'Customer not found');
+    }
+  } else {
+    const normalizedPhone = normalizeIndianPhone(data.customerPhone!);
+    customer = await UserModel.findOne({ phone: normalizedPhone });
+    if (!customer) {
+      // Staff-created customer records remain unverified until OTP verification
+      customer = await UserModel.create({
+        phone: normalizedPhone,
+        name: data.customerName || 'Customer',
+        language: 'ta',
+        isActive: true,
+        isVerified: false,
+        createdByShop: true,
+        createdByAdminId: req.admin!.id,
+      });
+    }
+  }
+
+  const pricing = await calculateOrderPricing(data.items);
+  const subtotalPaise = Math.round(pricing.subtotal.amount * 100);
+  const deliveryPaise = Math.round((data.deliveryCharge ?? 0) * 100);
+  const discountPaise = Math.round((data.discount ?? 0) * 100);
+
+  if (discountPaise > subtotalPaise) {
+    throw new AppError(400, 'INVALID_DISCOUNT', 'Discount cannot exceed order subtotal');
+  }
+
+  const totalPaise = Math.max(0, subtotalPaise - discountPaise + deliveryPaise);
+  if (totalPaise <= 0) {
+    throw new AppError(400, 'INVALID_TOTAL', 'Order total must be greater than zero');
+  }
+
+  const order = await createOrder({
+    source: data.source,
+    createdBy: { id: req.admin!.id, role: 'admin', name: req.admin!.name },
+    initialNote: data.note,
+    userId: customer.id,
+    userName: customer.name || data.customerName || 'Customer',
+    userPhone: customer.phone,
+    items: pricing.items,
+    subtotal: pricing.subtotal,
+    discount: { amount: discountPaise / 100, currency: 'INR' },
+    deliveryCharge: { amount: deliveryPaise / 100, currency: 'INR' },
+    tax: { amount: 0, currency: 'INR' },
+    total: { amount: totalPaise / 100, currency: 'INR' },
+    paymentMethod: data.paymentMethod,
+    deliveryType: data.deliveryType,
+    deliveryAddress: data.deliveryAddress,
+    pickupAddress: data.pickupAddress,
+    deliveryInstructions: data.deliveryInstructions,
+  });
+
+  res.status(201).json({ success: true, data: order });
+}
+
+export async function adminUpdateOrderCharges(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const { id } = req.params;
+  const data = updateOrderChargesSchema.parse(req.body);
+
+  const order = await OrderModel.findById(id).lean();
+  if (!order) {
+    throw new AppError(404, 'ORDER_NOT_FOUND', 'Order not found');
+  }
+  if (['completed', 'cancelled', 'refunded'].includes(order.status)) {
+    throw new AppError(400, 'INVALID_STATUS', `Cannot modify charges for order in status ${order.status}`);
+  }
+
+  const subtotalPaise = Math.round(order.subtotal.amount * 100);
+  const deliveryPaise = data.deliveryCharge !== undefined
+    ? Math.round(data.deliveryCharge * 100)
+    : Math.round((order.deliveryCharge?.amount || 0) * 100);
+  const discountPaise = data.discount !== undefined
+    ? Math.round(data.discount * 100)
+    : Math.round((order.discount?.amount || 0) * 100);
+
+  if (discountPaise > subtotalPaise) {
+    throw new AppError(400, 'INVALID_DISCOUNT', 'Discount cannot exceed order subtotal');
+  }
+
+  const totalPaise = Math.max(0, subtotalPaise - discountPaise + deliveryPaise);
+  const updatedBy = { id: req.admin!.id, role: 'admin' as const, name: req.admin!.name };
+
+  const updated = await OrderModel.findByIdAndUpdate(
+    id,
+    {
+      $set: {
+        deliveryCharge: { amount: deliveryPaise / 100, currency: 'INR' },
+        discount: { amount: discountPaise / 100, currency: 'INR' },
+        total: { amount: totalPaise / 100, currency: 'INR' },
+        updatedBy,
+      },
+      $push: {
+        timeline: {
+          status: order.status,
+          timestamp: new Date(),
+          actor: 'admin',
+          actorId: req.admin!.id,
+          actorName: req.admin!.name,
+          note: data.note || `Updated charges: delivery ₹${deliveryPaise / 100}, discount ₹${discountPaise / 100}`,
+        },
+      },
+    },
+    { new: true }
+  ).lean();
+
+  res.json({ success: true, data: convertMongooseOrder(updated!) });
+}
+
+export async function adminAddOrderNote(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const { id } = req.params;
+  const { text } = addOrderNoteSchema.parse(req.body);
+
+  const updated = await OrderModel.findByIdAndUpdate(
+    id,
+    {
+      $set: { updatedBy: { id: req.admin!.id, role: 'admin', name: req.admin!.name } },
+      $push: {
+        notes: {
+          authorId: req.admin!.id,
+          authorName: req.admin!.name,
+          text,
+          createdAt: new Date(),
+        },
+      },
+    },
+    { new: true }
+  ).lean();
+
+  if (!updated) {
+    throw new AppError(404, 'ORDER_NOT_FOUND', 'Order not found');
+  }
+
+  res.status(201).json({ success: true, data: convertMongooseOrder(updated) });
+}
+
+export async function adminRecordPayment(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const { id } = req.params;
+  const data = recordPaymentSchema.parse(req.body);
+
+  const order = await OrderModel.findById(id).lean();
+  if (!order) {
+    throw new AppError(404, 'ORDER_NOT_FOUND', 'Order not found');
+  }
+  if (['cancelled', 'refunded'].includes(order.status)) {
+    throw new AppError(400, 'INVALID_STATUS', `Cannot record payment for order in status ${order.status}`);
+  }
+
+  // Idempotent guard if reference is supplied
+  const existingRecords = (order.paymentRecords || []) as Array<{ reference?: string; amount: Money }>;
+  if (data.reference && existingRecords.some(r => r.reference === data.reference)) {
+    res.json({ success: true, data: convertMongooseOrder(order) });
+    return;
+  }
+
+  const newRecord = {
+    method: data.method,
+    amount: { amount: Math.round(data.amount * 100) / 100, currency: 'INR' as const },
+    ...(data.reference && { reference: data.reference }),
+    recordedBy: req.admin!.id,
+    recordedByName: req.admin!.name,
+    recordedAt: new Date(),
+    ...(data.note && { note: data.note }),
+  };
+
+  const paidPaise = existingRecords.reduce((sum, r) => sum + Math.round(r.amount.amount * 100), 0)
+    + Math.round(newRecord.amount.amount * 100);
+  const totalPaise = Math.round(order.total.amount * 100);
+  const isFullyPaid = paidPaise >= totalPaise;
+
+  const updated = await OrderModel.findByIdAndUpdate(
+    id,
+    {
+      $set: {
+        updatedBy: { id: req.admin!.id, role: 'admin', name: req.admin!.name },
+        ...(isFullyPaid && { paymentStatus: 'completed' }),
+      },
+      $push: {
+        paymentRecords: newRecord,
+        timeline: {
+          status: order.status,
+          timestamp: new Date(),
+          actor: 'admin',
+          actorId: req.admin!.id,
+          actorName: req.admin!.name,
+          note: data.note || `Payment recorded: ₹${newRecord.amount.amount} via ${data.method}${data.reference ? ` (ref: ${data.reference})` : ''}`,
+        },
+      },
+    },
+    { new: true }
+  ).lean();
+
+  res.json({ success: true, data: convertMongooseOrder(updated!) });
+}
+
+export async function adminEditOrderItems(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const { id } = req.params;
+  const data = editOrderItemsSchema.parse(req.body);
+
+  const session = await OrderModel.db?.startSession();
+  if (!session) throw new Error('Database session not available');
+
+  try {
+    let updatedDoc: Parameters<typeof convertMongooseOrder>[0] | null = null;
+
+    await session.withTransaction(async () => {
+      const existing = await OrderModel.findById(id).session(session).lean();
+      if (!existing) {
+        throw new AppError(404, 'ORDER_NOT_FOUND', 'Order not found');
+      }
+
+      if (['preparing', 'ready_for_dispatch', 'dispatched', 'out_for_delivery', 'delivered', 'completed', 'cancelled', 'refunded'].includes(existing.status)) {
+        throw new AppError(400, 'ORDER_LOCKED', `Order items cannot be edited in status ${existing.status}`);
+      }
+
+      if (existing.verification?.paymentVerified) {
+        throw new AppError(400, 'ORDER_LOCKED', 'Cannot edit items after payment verification has deducted stock');
+      }
+
+      // Release previous reservations inside the transaction (using edit-scoped movement logs)
+      for (const oldItem of existing.items) {
+        const oldQty = (oldItem as { stockQuantityToConsume?: number }).stockQuantityToConsume ?? oldItem.quantity;
+        const released = await StockLevelModel.findOneAndUpdate(
+          {
+            productId: oldItem.productId,
+            variantId: oldItem.variantId,
+            reserved: { $gte: oldQty },
+          },
+          { $inc: { reserved: -oldQty }, $set: { lastUpdated: new Date() } },
+          { new: true, session }
+        );
+        if (!released) {
+          throw new AppError(400, 'STOCK_RELEASE_FAILED', `Insufficient reserved stock to edit item ${oldItem.variantSku}`);
+        }
+        await InventoryMovementModel.create([{
+          productId: oldItem.productId,
+          variantId: oldItem.variantId,
+          type: 'return',
+          quantity: oldQty,
+          reason: `Order edit release for order ${existing.orderNumber}`,
+          referenceType: 'order',
+          referenceId: existing._id,
+          performedBy: req.admin!.id,
+        }], { session });
+      }
+
+      // Re-price and validate new items server-side (including wholesale packaging)
+      const pricing = await calculateOrderPricing(data.items);
+
+      for (const newItem of pricing.items) {
+        const newQty = newItem.stockQuantityToConsume ?? newItem.quantity;
+        const reserved = await StockLevelModel.findOneAndUpdate(
+          {
+            productId: new Types.ObjectId(newItem.productId),
+            variantId: new Types.ObjectId(newItem.variantId),
+            $expr: { $gte: [{ $subtract: ['$available', '$reserved'] }, newQty] },
+          },
+          { $inc: { reserved: newQty }, $set: { lastUpdated: new Date() } },
+          { new: true, session }
+        );
+        if (!reserved) {
+          throw new AppError(400, 'OUT_OF_STOCK', `Insufficient stock for ${newItem.productName.en} (${newItem.variantSize})`);
+        }
+        await InventoryMovementModel.create([{
+          productId: new Types.ObjectId(newItem.productId),
+          variantId: new Types.ObjectId(newItem.variantId),
+          type: 'out',
+          quantity: newQty,
+          reason: `Order edit reserve for order ${existing.orderNumber}`,
+          referenceType: 'order',
+          referenceId: existing._id,
+          performedBy: req.admin!.id,
+        }], { session });
+      }
+
+      const subtotalPaise = Math.round(pricing.subtotal.amount * 100);
+      const deliveryPaise = Math.round((existing.deliveryCharge?.amount || 0) * 100);
+      const discountPaise = Math.min(subtotalPaise, Math.round((existing.discount?.amount || 0) * 100));
+      const totalPaise = Math.max(0, subtotalPaise - discountPaise + deliveryPaise);
+
+      updatedDoc = await OrderModel.findByIdAndUpdate(
+        id,
+        {
+          $set: {
+            items: pricing.items,
+            subtotal: pricing.subtotal,
+            discount: { amount: discountPaise / 100, currency: 'INR' },
+            total: { amount: totalPaise / 100, currency: 'INR' },
+            updatedBy: { id: req.admin!.id, role: 'admin', name: req.admin!.name },
+          },
+          $push: {
+            timeline: {
+              status: existing.status,
+              timestamp: new Date(),
+              actor: 'admin',
+              actorId: req.admin!.id,
+              actorName: req.admin!.name,
+              note: data.note || 'Order items edited by staff',
+            },
+          },
+        },
+        { new: true, session }
+      ).lean() as unknown as Parameters<typeof convertMongooseOrder>[0] | null;
+    });
+
+    res.json({ success: true, data: convertMongooseOrder(updatedDoc!) });
+  } finally {
+    await session.endSession();
+  }
+}
+
+export async function requestOrderModification(req: AuthenticatedRequest, res: Response): Promise<void> {
+  if (!req.user) {
+    throw new AppError(401, 'NOT_AUTHENTICATED', 'User not authenticated');
+  }
+
+  const { id } = req.params;
+  if (!Types.ObjectId.isValid(id)) {
+    throw new AppError(400, 'INVALID_ID', 'Invalid order ID');
+  }
+
+  const { message } = modificationRequestSchema.parse(req.body);
+
+  const order = await OrderModel.findById(id).lean();
+  if (!order) {
+    throw new AppError(404, 'ORDER_NOT_FOUND', 'Order not found');
+  }
+  if (order.userId.toString() !== req.user.id) {
+    throw new AppError(403, 'FORBIDDEN', 'Not authorized to request modification for this order');
+  }
+  if (['dispatched', 'out_for_delivery', 'delivered', 'completed', 'cancelled', 'refunded'].includes(order.status)) {
+    throw new AppError(400, 'MODIFICATION_NOT_ALLOWED', `Cannot request modification for order in status ${order.status}`);
+  }
+
+  const updated = await OrderModel.findByIdAndUpdate(
+    id,
+    {
+      $push: {
+        modificationRequests: {
+          requestedBy: req.user.id,
+          requestedByName: order.userName,
+          requestedAt: new Date(),
+          message,
+          status: 'pending',
+          previousSubtotal: order.subtotal,
+          previousTotal: order.total,
+        },
+        timeline: {
+          status: order.status,
+          timestamp: new Date(),
+          actor: 'customer',
+          actorId: req.user.id,
+          actorName: order.userName,
+          note: `Modification requested: ${message}`,
+        },
+      },
+    },
+    { new: true }
+  ).lean();
+
+  res.status(201).json({
+    success: true,
+    data: convertMongooseOrder(updated!),
+  });
+}
+
+export async function adminResolveModificationRequest(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const { id, requestId } = req.params;
+  const { decision, resolutionNote } = resolveModificationRequestSchema.parse(req.body);
+
+  if (!Types.ObjectId.isValid(id) || !Types.ObjectId.isValid(requestId)) {
+    throw new AppError(400, 'INVALID_ID', 'Invalid order or modification request ID');
+  }
+
+  const order = await OrderModel.findById(id).lean();
+  if (!order) {
+    throw new AppError(404, 'ORDER_NOT_FOUND', 'Order not found');
+  }
+  if (['dispatched', 'out_for_delivery', 'delivered', 'completed', 'cancelled', 'refunded'].includes(order.status)) {
+    throw new AppError(400, 'MODIFICATION_NOT_ALLOWED', `Cannot resolve modification request for order in status ${order.status}`);
+  }
+
+  const reqEntry = (order.modificationRequests || []).find(
+    (r) => String((r as { _id?: Types.ObjectId })._id) === requestId
+  );
+  if (!reqEntry) {
+    throw new AppError(404, 'MODIFICATION_REQUEST_NOT_FOUND', 'Modification request not found');
+  }
+  if (reqEntry.status !== 'pending') {
+    throw new AppError(400, 'ALREADY_RESOLVED', `Modification request has already been ${reqEntry.status}`);
+  }
+
+  const updated = await OrderModel.findOneAndUpdate(
+    {
+      _id: id,
+      modificationRequests: {
+        $elemMatch: { _id: new Types.ObjectId(requestId), status: 'pending' },
+      },
+    },
+    {
+      $set: {
+        'modificationRequests.$.status': decision,
+        'modificationRequests.$.resolvedBy': req.admin!.id,
+        'modificationRequests.$.resolvedAt': new Date(),
+        ...(resolutionNote && { 'modificationRequests.$.resolutionNote': resolutionNote }),
+        updatedBy: { id: req.admin!.id, role: 'admin', name: req.admin!.name },
+      },
+      $push: {
+        timeline: {
+          status: order.status,
+          timestamp: new Date(),
+          actor: 'admin',
+          actorId: req.admin!.id,
+          actorName: req.admin!.name,
+          note: `Modification request ${decision}${resolutionNote ? `: ${resolutionNote}` : ''}`,
+        },
+      },
+    },
+    { new: true }
+  ).lean();
+
+  if (!updated) {
+    throw new AppError(409, 'ALREADY_RESOLVED', 'Modification request was already resolved');
+  }
+
+  res.json({
+    success: true,
+    data: convertMongooseOrder(updated),
   });
 }
 

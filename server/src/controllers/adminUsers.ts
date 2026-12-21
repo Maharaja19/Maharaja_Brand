@@ -5,6 +5,7 @@ import { AdminUserModel } from '../models';
 import { AppError } from '../middleware/errorHandler';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { PERMISSIONS, ROLE_PERMISSIONS } from '@maharaja-brands/shared';
+import { APPROVED_ROLE_PERMISSIONS } from '../config/roles';
 
 export async function getAdminUsers(req: AuthenticatedRequest, res: Response): Promise<void> {
   const page = parseInt(req.query.page as string) || 1;
@@ -55,7 +56,7 @@ export async function createAdminUser(req: AuthenticatedRequest, res: Response):
   }
 
   const passwordHash = await bcrypt.hash(password, 12);
-  const permissions = ROLE_PERMISSIONS[role] || ROLE_PERMISSIONS.staff;
+  const permissions = APPROVED_ROLE_PERMISSIONS[role as keyof typeof APPROVED_ROLE_PERMISSIONS] || APPROVED_ROLE_PERMISSIONS.staff;
 
   const admin = await AdminUserModel.create({
     username: username.toLowerCase(),
@@ -94,7 +95,7 @@ export async function updateAdminUser(req: AuthenticatedRequest, res: Response):
       $set: {
         ...(name && { name }),
         ...(email && { email: email.toLowerCase() }),
-        ...(role && { role, permissions: ROLE_PERMISSIONS[role] || permissions }),
+        ...(role && { role, permissions: APPROVED_ROLE_PERMISSIONS[role as keyof typeof APPROVED_ROLE_PERMISSIONS] || permissions }),
         ...(typeof isActive === 'boolean' && { isActive }),
         ...(permissions && { permissions }),
       },
@@ -157,7 +158,7 @@ export async function getPermissions(req: AuthenticatedRequest, res: Response): 
     success: true,
     data: {
       all: PERMISSIONS,
-      byRole: ROLE_PERMISSIONS,
+      byRole: APPROVED_ROLE_PERMISSIONS,
     },
   });
 }

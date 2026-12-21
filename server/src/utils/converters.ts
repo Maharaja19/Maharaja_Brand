@@ -4,6 +4,12 @@ import { Order, OrderItem, OrderTimelineEvent, Money, Address } from '@maharaja-
 interface MongooseOrderDoc {
   _id: Types.ObjectId;
   orderNumber: string;
+  source?: 'WEBSITE' | 'WHATSAPP' | 'PHONE_CALL' | 'WALK_IN';
+  createdBy?: { id: string; role: 'customer' | 'admin' | 'system'; name: string };
+  updatedBy?: { id: string; role: 'customer' | 'admin' | 'system'; name: string };
+  notes?: Array<{ _id?: Types.ObjectId; authorId: string; authorName: string; text: string; createdAt: Date }>;
+  paymentRecords?: Array<{ _id?: Types.ObjectId; method: string; amount: Money; reference?: string; recordedBy: string; recordedByName: string; recordedAt: Date; note?: string }>;
+  modificationRequests?: Array<{ _id?: Types.ObjectId; requestedBy: string; requestedByName: string; requestedAt: Date; message: string; status: 'pending' | 'approved' | 'rejected'; previousSubtotal: Money; previousTotal: Money; resolvedBy?: string; resolvedAt?: Date; resolutionNote?: string }>;
   userId: Types.ObjectId;
   userName: string;
   userPhone: string;
@@ -89,6 +95,12 @@ export function convertMongooseOrder(doc: MongooseOrderDoc): Order {
   return {
     id: doc._id.toHexString(),
     orderNumber: doc.orderNumber,
+    ...(doc.source !== undefined && { source: doc.source }),
+    ...(doc.createdBy !== undefined && { createdBy: doc.createdBy }),
+    ...(doc.updatedBy !== undefined && { updatedBy: doc.updatedBy }),
+    ...(doc.notes !== undefined && { notes: doc.notes }),
+    ...(doc.paymentRecords !== undefined && { paymentRecords: doc.paymentRecords }),
+    ...(doc.modificationRequests !== undefined && { modificationRequests: doc.modificationRequests }),
     userId: doc.userId.toHexString(),
     userName: doc.userName,
     userPhone: doc.userPhone,

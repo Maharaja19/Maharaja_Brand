@@ -3,6 +3,7 @@ import { Types } from 'mongoose';
 import { CartModel, ProductModel, CartItemData } from '../models';
 import { AppError } from '../middleware/errorHandler';
 import { AuthenticatedRequest } from '../middleware/auth';
+import { validatePackagingBreakdown, MeasurementUnit, PackagingOptionConfig } from '../utils/packaging';
 
 interface CartItemWithProduct extends CartItemData {
   productName?: { ta: string; en: string };
@@ -25,6 +26,8 @@ interface LeanProduct {
   _id: Types.ObjectId;
   name: { ta: string; en: string };
   images: Array<{ url: string }>;
+  stockUnit?: MeasurementUnit;
+  packagingOptions?: PackagingOptionConfig[];
   variants: Array<{
     _id: Types.ObjectId;
     size: string;
@@ -76,7 +79,7 @@ export async function getCart(req: AuthenticatedRequest, res: Response): Promise
         productName: product.name,
         variantSize: variant.size,
         variantSku: variant.sku,
-        unitPrice: variant.price.regular,
+        unitPrice: variant.price.sale ?? variant.price.regular,
         image: product.images?.[0]?.url,
         availableStock: variant.stock,
       });
@@ -101,7 +104,7 @@ export async function addToCart(req: AuthenticatedRequest, res: Response): Promi
     throw new AppError(401, 'NOT_AUTHENTICATED', 'User not authenticated');
   }
 
-  const { productId, variantId, quantity = 1 } = req.body;
+  const { productId, variantId, quantity = 1, packaging } = req.body;
 
   if (!Types.ObjectId.isValid(productId) || !Types.ObjectId.isValid(variantId)) {
     throw new AppError(400, 'INVALID_ID', 'Invalid product or variant ID');
@@ -117,7 +120,27 @@ export async function addToCart(req: AuthenticatedRequest, res: Response): Promi
     throw new AppError(404, 'VARIANT_NOT_FOUND', 'Variant not found or inactive');
   }
 
-  if (variant.stock < quantity) {
+  let validatedPackaging: CartItemData['packaging'];
+  if (packaging) {
+    const result = validatePackagingBreakdown({
+      requestedTotalValue: packaging.requestedTotalValue,
+      requestedUnit: packaging.requestedUnit,
+      stockUnit: product.stockUnit || 'kg',
+      allowedOptions: product.packagingOptions || [],
+      breakdown: packaging.breakdown,
+    });
+    if (variant.stock < result.stockQuantityToConsume) {
+      throw new AppError(400, 'OUT_OF_STOCK', `Only ${variant.stock} ${result.stockUnit} available`);
+    }
+    validatedPackaging = {
+      requestedTotalValue: result.requestedTotalValue,
+      requestedUnit: result.requestedUnit,
+      totalPacketCount: result.totalPacketCount,
+      stockUnit: result.stockUnit,
+      stockQuantityToConsume: result.stockQuantityToConsume,
+      breakdown: result.breakdown.map(b => ({ size: b.size, packetCount: b.packetCount })),
+    };
+  } else if (variant.stock < quantity) {
     throw new AppError(400, 'OUT_OF_STOCK', `Only ${variant.stock} items available`);
   }
 
@@ -146,6 +169,7 @@ export async function addToCart(req: AuthenticatedRequest, res: Response): Promi
       productId: new Types.ObjectId(productId),
       variantId: new Types.ObjectId(variantId),
       quantity,
+      ...(validatedPackaging && { packaging: validatedPackaging }),
       addedAt: new Date(),
     });
   }

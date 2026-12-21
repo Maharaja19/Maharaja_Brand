@@ -30,6 +30,6 @@
 2. **Per-Endpoint Rate Limiting (`NFR-SEC-005`):** `RATE_LIMITS` (`auth`, `search`, `payment`) exist in `shared/src/constants.ts` but are not mounted; only a single global 100 req/min limiter is active in `server/src/index.ts`.
 3. **Token Revocation (`FR-AUTH-013`):** `POST /api/auth/logout` clears cookies only; JWTs remain valid until expiry.
 4. **Inventory Concurrency & Transactions (`FR-INV-007`, `NFR-REL-002`):** Fix `(available - reserved) >= quantity`, `ObjectId(orderNumber)` crash, multi-item `confirmStockDeduction`, and deploy on a **MongoDB Replica Set**.
-5. **Family RBAC Alignment (`FR-RBAC-001..008`):** Replace generic `manager`/`staff` permissions with Father, Brother (no user admin), and Mother (orders, status, inventory, reports only).
+5. **Family RBAC Alignment (`FR-RBAC-001..008`):** **Fixed & Tested (Batch 4)** — `APPROVED_ROLE_PERMISSIONS` (`server/src/config/roles.ts`) enforces Father (`super-admin`), Brother (`admin`, no staff account management via `requireOwner()`), and Mother (`manager`, orders/status/inventory/reports only). Per-action verification permissions enforced inside `POST /api/orders/admin/:id/verify`.
 6. **PII Hygiene (`Report Appendix A`):** Remove hardcoded owner phone, email, and address from `shared/src/constants.ts` and `client/` pages.
 7. **Audit Logging (`SRS §10`):** Add dedicated audit log records for product/price changes, manual payments, refunds, and user/permission updates.

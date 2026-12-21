@@ -191,6 +191,20 @@ export function requirePermission(...permissions: Permission[]) {
   };
 }
 
+export function requireOwner(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+  if (!req.admin) {
+    res.status(401).json({ success: false, error: { code: 'UNAUTHORIZED', message: 'Admin authentication required' } });
+    return;
+  }
+
+  if (req.admin.role !== 'super-admin') {
+    res.status(403).json({ success: false, error: { code: 'OWNER_ONLY', message: 'Only the business owner can perform this action' } });
+    return;
+  }
+
+  next();
+}
+
 export function optionalAuth(
   req: AuthenticatedRequest,
   res: Response,

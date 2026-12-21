@@ -25,6 +25,9 @@ const ALLOWED_ORDER_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
 };
 
 export interface CreateOrderServiceParams {
+  source?: 'WEBSITE' | 'WHATSAPP' | 'PHONE_CALL' | 'WALK_IN';
+  createdBy?: { id: string; role: 'customer' | 'admin' | 'system'; name: string };
+  initialNote?: string;
   userId: string;
   userName: string;
   userPhone: string;
@@ -132,6 +135,9 @@ export async function createOrder(params: CreateOrderServiceParams): Promise<Ord
       const [order] = await OrderModel.create([{
         _id: orderId,
         orderNumber,
+        source: params.source || 'WEBSITE',
+        createdBy: params.createdBy || { id: params.userId, role: 'customer', name: params.userName },
+        updatedBy: params.createdBy || { id: params.userId, role: 'customer', name: params.userName },
         userId: new Types.ObjectId(params.userId),
         userName: params.userName,
         userPhone: params.userPhone,
@@ -149,6 +155,15 @@ export async function createOrder(params: CreateOrderServiceParams): Promise<Ord
         deliveryAddress: params.deliveryAddress,
         pickupAddress: params.pickupAddress,
         deliveryInstructions: params.deliveryInstructions,
+        notes: params.initialNote
+          ? [{
+              authorId: params.createdBy?.id || params.userId,
+              authorName: params.createdBy?.name || params.userName,
+              text: params.initialNote,
+              createdAt: new Date(),
+            }]
+          : [],
+        paymentRecords: [],
         timeline: initialTimeline,
         verification: {
           paymentVerified: false,
@@ -322,10 +337,11 @@ export async function confirmOrder(orderId: string, adminId: string, adminName: 
   const order = await OrderModel.findById(orderId).lean() as Order | null;
   if (!order) return null;
 
-  const allVerified = order.verification.paymentVerified && 
-                      order.verification.customerContacted && 
-                      order.verification.addressVerified;
-  
+  const isPickup = order.deliveryType === 'pickup';
+  const allVerified = order.verification.paymentVerified &&
+                      order.verification.customerContacted &&
+                      (isPickup || order.verification.addressVerified);
+
   if (!allVerified) {
     throw new AppError(400, 'VERIFICATION_INCOMPLETE', 'All verifications must be completed before confirming order');
   }
@@ -519,9 +535,14 @@ export async function getOrdersByUser(userId: string, page: number = 1, limit: n
 export async function getOrders(filters: {
   status?: OrderStatus[];
   paymentStatus?: PaymentStatus[];
+  source?: string[];
+  deliveryType?: 'delivery' | 'pickup';
+  search?: string;
   userId?: string;
   dateFrom?: Date;
   dateTo?: Date;
+  sortBy?: 'createdAt' | 'total' | 'orderNumber';
+  sortOrder?: 'asc' | 'desc';
   page?: number;
   limit?: number;
 }): Promise<{ orders: Order[]; total: number }> {
@@ -529,19 +550,34 @@ export async function getOrders(filters: {
 
   if (filters.status?.length) query.status = { $in: filters.status };
   if (filters.paymentStatus?.length) query.paymentStatus = { $in: filters.paymentStatus };
+  if (filters.source?.length) query.source = { $in: filters.source };
+  if (filters.deliveryType) query.deliveryType = filters.deliveryType;
   if (filters.userId) query.userId = new Types.ObjectId(filters.userId);
+  if (filters.search) {
+    const escaped = filters.search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (escaped) {
+      query.$or = [
+        { orderNumber: { $regex: escaped, $options: 'i' } },
+        { userName: { $regex: escaped, $options: 'i' } },
+        { userPhone: { $regex: escaped, $options: 'i' } },
+      ];
+    }
+  }
   if (filters.dateFrom || filters.dateTo) {
     query.createdAt = {};
     if (filters.dateFrom) (query.createdAt as Record<string, Date>).$gte = filters.dateFrom;
     if (filters.dateTo) (query.createdAt as Record<string, Date>).$lte = filters.dateTo;
   }
 
-  const page = filters.page || 1;
-  const limit = filters.limit || 20;
+  const sortDir: 1 | -1 = filters.sortOrder === 'asc' ? 1 : -1;
+  const sortField = filters.sortBy === 'total' ? 'total.amount' : (filters.sortBy || 'createdAt');
+
+  const page = Math.max(1, filters.page || 1);
+  const limit = Math.min(100, Math.max(1, filters.limit || 20));
   const skip = (page - 1) * limit;
 
   const [orders, total] = await Promise.all([
-    OrderModel.find(query).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+    OrderModel.find(query).sort({ [sortField]: sortDir }).skip(skip).limit(limit).lean(),
     OrderModel.countDocuments(query),
   ]);
 
