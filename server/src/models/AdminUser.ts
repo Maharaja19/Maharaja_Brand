@@ -8,6 +8,7 @@ export interface IAdminUser extends Document {
   role: 'super-admin' | 'admin' | 'manager' | 'staff';
   permissions: Permission[];
   isActive: boolean;
+  tokenVersion: number;
   passwordHash: string;
   lastLoginAt?: Date;
   createdAt: Date;
@@ -28,6 +29,7 @@ const AdminUserSchema = new Schema<IAdminUser>({
     'reports:read', 'analytics:read',
   ] }],
   isActive: { type: Boolean, default: true },
+  tokenVersion: { type: Number, default: 0 },
   passwordHash: { type: String, required: true, select: false },
   lastLoginAt: { type: Date },
 }, {

@@ -24,9 +24,15 @@ export interface IUser extends Document {
   addresses: IAddress[];
   isActive: boolean;
   isVerified: boolean;
+  createdByShop: boolean;
+  createdByAdminId?: string;
+  tokenVersion: number;
   passwordHash?: string;
   otp?: string;
+  otpHash?: string;
   otpExpiresAt?: Date;
+  otpAttempts?: number;
+  otpLastSentAt?: Date;
   lastLoginAt?: Date;
   createdAt: Date;
   updatedAt: Date;
@@ -57,9 +63,15 @@ const UserSchema = new Schema<IUser>({
   addresses: { type: [AddressSchema], default: [] },
   isActive: { type: Boolean, default: true },
   isVerified: { type: Boolean, default: false },
+  createdByShop: { type: Boolean, default: false },
+  createdByAdminId: { type: String },
+  tokenVersion: { type: Number, default: 0 },
   passwordHash: { type: String, select: false },
   otp: { type: String, select: false },
+  otpHash: { type: String, select: false },
   otpExpiresAt: { type: Date, select: false },
+  otpAttempts: { type: Number, default: 0, select: false },
+  otpLastSentAt: { type: Date, select: false },
   lastLoginAt: { type: Date },
 }, {
   timestamps: true,

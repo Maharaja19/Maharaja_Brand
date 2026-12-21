@@ -85,7 +85,26 @@ export const sendOtpSchema = z.object({
 
 export const verifyOtpSchema = z.object({
   phone: phoneSchema,
-  otp: z.string().length(6),
+  otp: z.string().regex(/^\d{6}$/, 'OTP must be 6 digits'),
+});
+
+export const updateProfileSchema = z.object({
+  name: z.string().trim().min(1).max(100).optional(),
+  email: emailSchema.optional(),
+  language: languageSchema.optional(),
+}).refine(
+  (data) => data.name !== undefined || data.email !== undefined || data.language !== undefined,
+  { message: 'At least one profile field must be provided' }
+);
+
+export const updateAddressSchema = addressSchema.partial();
+
+export const createCustomerSchema = z.object({
+  phone: z.string().min(10).max(20),
+  name: z.string().trim().min(1).max(100).optional(),
+  email: emailSchema.optional(),
+  language: languageSchema.default('ta'),
+  address: addressSchema.optional(),
 });
 
 export const createOrderSchema = z.object({

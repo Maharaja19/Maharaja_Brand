@@ -1,23 +1,44 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import request from 'supertest';
 import express from 'express';
 import cookieParser from 'cookie-parser';
+import bcrypt from 'bcryptjs';
 import authRoutes from '../routes/auth';
-import { UserModel } from '../models';
+import { UserModel, AdminUserModel } from '../models';
 import { generateAccessToken, generateRefreshToken } from '../middleware/auth';
+import { errorHandler } from '../middleware/errorHandler';
+import { setSmsProvider, resetSmsProvider } from '../services/sms';
 
 const app = express();
 app.use(express.json());
 app.use(cookieParser());
 app.use('/api/auth', authRoutes);
+app.use(errorHandler);
 
 describe('Authentication', () => {
+  let lastSentOtp = '';
+
   beforeEach(async () => {
     await UserModel.deleteMany({});
+    await AdminUserModel.deleteMany({});
+    lastSentOtp = '';
+
+    setSmsProvider({
+      name: 'mock-test',
+      isConfigured: () => true,
+      sendOtp: async (_phone, otp) => {
+        lastSentOtp = otp;
+        return { sent: true, provider: 'mock-test', messageId: 'msg_1' };
+      },
+    });
+  });
+
+  afterEach(() => {
+    resetSmsProvider();
   });
 
   describe('POST /api/auth/send-otp', () => {
-    it('should send OTP to valid phone number', async () => {
+    it('should send OTP via provider without exposing OTP in response', async () => {
       const res = await request(app)
         .post('/api/auth/send-otp')
         .send({ phone: '9486611573' })
@@ -25,8 +46,8 @@ describe('Authentication', () => {
 
       expect(res.body.success).toBe(true);
       expect(res.body.data.message).toBe('OTP sent successfully');
-      expect(res.body.data.otp).toBeDefined();
-      expect(res.body.data.otp).toHaveLength(6);
+      expect(res.body.data.otp).toBeUndefined();
+      expect(lastSentOtp).toMatch(/^\d{6}$/);
     });
 
     it('should reject invalid phone number', async () => {
@@ -36,10 +57,10 @@ describe('Authentication', () => {
         .expect(400);
 
       expect(res.body.success).toBe(false);
-      expect(res.body.error.code).toBe('VALIDATION_ERROR');
+      expect(res.body.error.code).toBe('INVALID_PHONE');
     });
 
-    it('should update existing user OTP', async () => {
+    it('should update existing user hashed OTP', async () => {
       await UserModel.create({
         phone: '9486611573',
         name: 'Test User',
@@ -53,8 +74,10 @@ describe('Authentication', () => {
         .expect(200);
 
       expect(res.body.success).toBe(true);
-      const user = await UserModel.findOne({ phone: '9486611573' }).select('+otp');
-      expect(user?.otp).toBeDefined();
+      const user = await UserModel.findOne({ phone: '9486611573' }).select('+otp +otpHash');
+      expect(user?.otp).toBeUndefined();
+      expect(user?.otpHash).toBeDefined();
+      expect(user?.otpHash).not.toBe(lastSentOtp);
     });
   });
 
@@ -62,16 +85,12 @@ describe('Authentication', () => {
     it('should verify correct OTP and return tokens', async () => {
       await request(app)
         .post('/api/auth/send-otp')
-        .send({ phone: '9486611573' });
-
-      const sendRes = await request(app)
-        .post('/api/auth/send-otp')
-        .send({ phone: '9486611573' });
-      const otp = sendRes.body.data.otp;
+        .send({ phone: '9486611573' })
+        .expect(200);
 
       const res = await request(app)
         .post('/api/auth/verify-otp')
-        .send({ phone: '9486611573', otp })
+        .send({ phone: '9486611573', otp: lastSentOtp })
         .expect(200);
 
       expect(res.body.success).toBe(true);
@@ -84,11 +103,13 @@ describe('Authentication', () => {
     it('should reject invalid OTP', async () => {
       await request(app)
         .post('/api/auth/send-otp')
-        .send({ phone: '9486611573' });
+        .send({ phone: '9486611573' })
+        .expect(200);
 
+      const wrongOtp = lastSentOtp === '000000' ? '111111' : '000000';
       const res = await request(app)
         .post('/api/auth/verify-otp')
-        .send({ phone: '9486611573', otp: '000000' })
+        .send({ phone: '9486611573', otp: wrongOtp })
         .expect(400);
 
       expect(res.body.success).toBe(false);
@@ -107,6 +128,19 @@ describe('Authentication', () => {
   });
 
   describe('POST /api/auth/admin/login', () => {
+    beforeEach(async () => {
+      const passwordHash = await bcrypt.hash('admin123', 4);
+      await AdminUserModel.create({
+        username: 'admin',
+        email: 'admin@test.com',
+        name: 'Admin User',
+        role: 'super-admin',
+        permissions: ['orders:read'],
+        isActive: true,
+        passwordHash,
+      });
+    });
+
     it('should login admin with correct credentials', async () => {
       const res = await request(app)
         .post('/api/auth/admin/login')
@@ -123,7 +157,7 @@ describe('Authentication', () => {
     it('should reject invalid credentials', async () => {
       const res = await request(app)
         .post('/api/auth/admin/login')
-        .send({ username: 'admin', password: 'wrong' })
+        .send({ username: 'admin', password: 'wrongpassword' })
         .expect(401);
 
       expect(res.body.success).toBe(false);
@@ -140,7 +174,7 @@ describe('Authentication', () => {
         isVerified: true,
       });
 
-      const refreshToken = generateRefreshToken({ id: user.id, type: 'user' });
+      const refreshToken = generateRefreshToken({ id: user.id, type: 'user', tokenVersion: 0 });
 
       const res = await request(app)
         .post('/api/auth/refresh')
@@ -172,7 +206,7 @@ describe('Authentication', () => {
         isVerified: true,
       });
 
-      const accessToken = generateAccessToken({ id: user.id, type: 'user' });
+      const accessToken = generateAccessToken({ id: user.id, type: 'user', tokenVersion: 0 });
 
       const res = await request(app)
         .get('/api/auth/me')

@@ -1,28 +1,21 @@
 # Maharaja Brands 2.0 — Test & Verification Report
 
-**Last Verified Run:** 2026-12-20 (Phase 1, Batch 1)  
-**Authoritative Requirements:** [SRS.md §12–13](../requirements/SRS.md)  
-**Note:** Replaces legacy `docs/backend-test-report.md` (whose "58/58 passing" claim could not be verified in this environment).
+**Last Verified Run:** 2026-12-21 (Phase 1, Batch 2)
+**Authoritative Requirements:** [SRS.md §12–13](../requirements/SRS.md)
 
 ---
 
-## 1. Verified Checks (2026-12-20 — Post-Batch 1)
+## 1. Verified Checks (2026-12-21 — Post-Batch 2)
 
 | Workspace / Check | Command Executed | Result | Observed Evidence |
 |-------------------|------------------|--------|-------------------|
-| `shared/` Build | `npm run build --workspace=shared` | **PASSED** *(prior baseline)* | Exited with code `0` (`tsc`). |
-| `server/` TypeCheck | `npx --workspace=server tsc --noEmit` | **PASSED** | Exited with code `0` after Batch 1 fixes and new regression test file. |
+| `server/` TypeCheck | `npx --workspace=server tsc --noEmit` | **PASSED** | Exited with code `0`. |
 | `server/` Build | `npm run build --workspace=server` | **PASSED** | Exited with code `0` (`tsc`). |
-| `client/` TypeCheck | `npx --workspace=client tsc --noEmit` | **FAILED** *(prior baseline, untouched)* | Exited with code `2`: parse error at `client/src/pages/Checkout.tsx(646,5)`. |
-| `server/` Vitest (`products.test.ts`, `batch1.regression.test.ts`, etc.) | `npm run test --workspace=server -- src/test/products.test.ts` | **UNVERIFIED (Blocked by Environment)** | `vitest run` hung >60s during `mongodb-memory-server` binary download/startup (no cached binary) and was cancelled. |
+| `server/src/test/orders.test.ts` | `vitest run` (`MongoMemoryReplSet`, local `mongod.exe`) | **PASSED (17/17)** | `6.54s` (Razorpay mocked, `StockLevelModel` seeded). |
+| `server/src/test/batch1.regression.test.ts` | `vitest run` (`MongoMemoryReplSet`, local `mongod.exe`) | **PASSED (8/8)** | Real MongoDB transactions verified. |
+| `server/src/test/batch2.auth.test.ts` | `vitest run` (`MongoMemoryReplSet`, local `mongod.exe`) | **PASSED (7/7)** | Covers `503 SMS_NOT_CONFIGURED`, phone normalization, cooldown, expiry, attempt lockout, customer & admin token revocation, address CRUD + order snapshot immutability, staff-created customers, and order ownership. |
+| `server/src/test/auth.test.ts` | `vitest run` (`MongoMemoryReplSet`, local `mongod.exe`) | **PASSED (12/12)** | `3.33s` (re-verified after password length update). |
+| `products.test.ts`, `cart.test.ts` | — | **NOT EXECUTED** | Out of Batch 1/2 scope (pre-existing missing Express 4 `asyncHandler` in unrelated routers). |
+| Live SMS / OTP Delivery | — | **BLOCKED (No Provider)** | No SMS/DLT provider credentials configured; `sendOTP` returns `503 SMS_NOT_CONFIGURED` instead of faking success. |
+| `client/` TypeCheck | `npx --workspace=client tsc --noEmit` | **FAILED** *(prior baseline, untouched)* | Exited with code `2` (`client/src/pages/Checkout.tsx(646,5)`). |
 | `admin/` Build & Tests | — | **NOT EXECUTED** | `admin/` directory is empty (0 files). |
-
----
-
-## 2. Batch 1 Regression Tests Added (Awaiting Runnable Test MongoDB)
-- `server/src/test/batch1.regression.test.ts`: Covers settings secret stripping, server-side Razorpay amount calculation (ignoring attacker-supplied `amount` and enforcing ownership), `GET /api/orders/admin` routing, `updateOrderStatus` persistence & invalid transition rejection, `ObjectId` rejection for `orderNumber`, `(available - reserved) >= qty` reservation, idempotent reserve/release/verify/cancel, and multi-item stock deduction.
-- `server/src/test/orders.test.ts`: Updated `POST /api/orders/razorpay/create` test to send `items` instead of client-supplied `amount`.
-
-## 3. Required Verification Before Sign-Off
-1. Provide a cached `mongodb-memory-server` binary or a dedicated test-only MongoDB Replica Set URI and run `npm run test --workspace=server`.
-2. Verify all MongoDB transaction rollback paths (`createOrder`, `verifyPayment`, `cancelOrder`, `reserveStock`, `releaseStock`, `confirmStockDeduction`) on a replica set.

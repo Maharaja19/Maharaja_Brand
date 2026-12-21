@@ -26,15 +26,15 @@ interface ApiResponse<T> {
 ### A. Authentication & Customer Identity (`/api/auth`)
 | Method | Path | Status in Code | Notes / Gaps vs. Approved `SRS` |
 |--------|------|----------------|---------------------------------|
-| `POST` | `/api/auth/send-otp` | **Incomplete** | Generates 6-digit OTP via `Math.random()`; **no SMS provider** integrated (returns OTP only in `NODE_ENV=development`). |
-| `POST` | `/api/auth/verify-otp` | **Implemented (Unverified)** | Verifies OTP & issues JWTs; lacks attempt-limit lockout (`FR-AUTH-011`). |
-| `POST` | `/api/auth/admin/login` | **Implemented (Unverified)** | Admin username/email + bcrypt password login. |
-| `POST` | `/api/auth/refresh` | **Implemented (Unverified)** | Rotates access & refresh tokens. |
-| `GET` | `/api/auth/me` | **Implemented (Unverified)** | Returns authenticated customer profile. |
-| `PUT` | `/api/auth/profile` | **Incomplete** | Missing Zod/express-validator schema validation (`NFR-SEC-006`). |
-| `POST` | `/api/auth/logout` | **Incomplete** | Clears cookies only; no token revocation/blacklist (`FR-AUTH-013`). |
-| `GET/POST/PUT/DELETE` | `/api/auth/addresses/*` | **Not Implemented** | Called by `client/src/store/authStore.tsx`, missing from `server/src/routes/auth.ts` (`FR-ADDR-001..005`). |
-| `POST` | `/api/admin/customers` (shop-assisted) | **Planned (Phase 1)** | Required by `FR-AUTH-006..008` for shop-created customer records + OTP claim. |
+| `POST` | `/api/auth/send-otp` | **Implemented & Tested (SMS Provider Unconfigured)** | CSPRNG OTP (`crypto.randomInt`), HMAC-SHA256 hashed, 60s resend cooldown, 10-min expiry, phone normalization, rate limited (`10/15m`), **never returns OTP**. Uses `SmsProvider` abstraction; returns `503 SMS_NOT_CONFIGURED` until live SMS/DLT provider is configured. |
+| `POST` | `/api/auth/verify-otp` | **Implemented & Tested** | Timing-safe hash compare, 5-attempt lockout (`429 OTP_MAX_ATTEMPTS`), expiry check, rate limited (`20/15m`), issues `tokenVersion`-bound JWTs & cookies. |
+| `POST` | `/api/auth/admin/login` | **Implemented & Tested** | Admin username/email + bcrypt login, rate limited (`10/15m`). |
+| `POST` | `/api/auth/refresh` | **Implemented & Tested** | Verifies `tokenVersion` before rotating access & refresh tokens. |
+| `GET` | `/api/auth/me` | **Implemented & Tested** | Returns authenticated customer profile (accepts Bearer header or HttpOnly cookie). |
+| `PUT` | `/api/auth/profile` | **Implemented & Tested** | Strict Zod validation (`updateProfileSchema`) and sanitized response. |
+| `POST` | `/api/auth/logout` | **Implemented & Tested** | Increments `user.tokenVersion` to revoke active access/refresh tokens and clears cookies. |
+| `GET/POST/PUT/DELETE` | `/api/auth/addresses`, `/:addressId`, `/:addressId/default` | **Implemented & Tested** | Full customer address CRUD with single default address and phone normalization; preserves existing `Order.deliveryAddress` snapshots (`FR-ADDR-001..004`). |
+| `GET/POST` | `/api/auth/customers`, `/api/auth/customers/:id` | **Implemented & Tested** | Admin-only (`users:read` / `users:write`) staff-assisted customer creation (`createdByShop: true`, `isVerified: false`, duplicate `409`) and search (`FR-AUTH-006..009`). |
 
 ### B. Products (`/api/products`)
 | Method | Path | Status in Code | Notes / Gaps vs. Approved `SRS` |

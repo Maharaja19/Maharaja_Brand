@@ -12,6 +12,7 @@ export interface AuthenticatedRequest extends Request {
 export interface TokenPayload {
   id: string;
   type: 'user' | 'admin';
+  tokenVersion?: number;
   iat?: number;
   exp?: number;
 }
@@ -47,7 +48,8 @@ function toUser(doc: Record<string, unknown>): User {
     name: doc.name as string,
     email: doc.email as string,
     language: doc.language as 'ta' | 'en',
-    addresses: (doc.addresses as Array<Record<string, unknown>>).map(addr => ({
+    addresses: (doc.addresses as Array<Record<string, unknown>> || []).map(addr => ({
+      id: addr._id ? String(addr._id) : undefined,
       type: addr.type as 'home' | 'work' | 'other',
       name: addr.name as string,
       phone: addr.phone as string,
@@ -91,12 +93,15 @@ export async function authenticateUser(
 ): Promise<void> {
   try {
     const authHeader = req.headers.authorization;
-    if (!authHeader?.startsWith('Bearer ')) {
+    const token = authHeader?.startsWith('Bearer ')
+      ? authHeader.split(' ')[1]
+      : req.cookies?.accessToken;
+
+    if (!token) {
       res.status(401).json({ success: false, error: { code: 'UNAUTHORIZED', message: 'No token provided' } });
       return;
     }
 
-    const token = authHeader.split(' ')[1];
     const decoded = verifyAccessToken(token);
 
     if (!decoded || decoded.type !== 'user') {
@@ -107,6 +112,13 @@ export async function authenticateUser(
     const user = await UserModel.findById(decoded.id).lean();
     if (!user || !user.isActive) {
       res.status(401).json({ success: false, error: { code: 'USER_NOT_FOUND', message: 'User not found or inactive' } });
+      return;
+    }
+
+    const dbTokenVersion = (user as { tokenVersion?: number }).tokenVersion ?? 0;
+    const jwtTokenVersion = decoded.tokenVersion ?? 0;
+    if (dbTokenVersion !== jwtTokenVersion) {
+      res.status(401).json({ success: false, error: { code: 'TOKEN_REVOKED', message: 'Session has been revoked' } });
       return;
     }
 
@@ -125,12 +137,15 @@ export async function authenticateAdmin(
 ): Promise<void> {
   try {
     const authHeader = req.headers.authorization;
-    if (!authHeader?.startsWith('Bearer ')) {
+    const token = authHeader?.startsWith('Bearer ')
+      ? authHeader.split(' ')[1]
+      : req.cookies?.accessToken;
+
+    if (!token) {
       res.status(401).json({ success: false, error: { code: 'UNAUTHORIZED', message: 'No token provided' } });
       return;
     }
 
-    const token = authHeader.split(' ')[1];
     const decoded = verifyAccessToken(token);
 
     if (!decoded || decoded.type !== 'admin') {
@@ -141,6 +156,13 @@ export async function authenticateAdmin(
     const admin = await AdminUserModel.findById(decoded.id).lean();
     if (!admin || !admin.isActive) {
       res.status(401).json({ success: false, error: { code: 'ADMIN_NOT_FOUND', message: 'Admin not found or inactive' } });
+      return;
+    }
+
+    const dbTokenVersion = (admin as { tokenVersion?: number }).tokenVersion ?? 0;
+    const jwtTokenVersion = decoded.tokenVersion ?? 0;
+    if (dbTokenVersion !== jwtTokenVersion) {
+      res.status(401).json({ success: false, error: { code: 'TOKEN_REVOKED', message: 'Session has been revoked' } });
       return;
     }
 
