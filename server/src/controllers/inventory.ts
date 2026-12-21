@@ -34,10 +34,6 @@ export async function getStockLevels(req: AuthenticatedRequest, res: Response): 
         path: 'productId',
         select: 'name category images variants',
       })
-      .populate({
-        path: 'variantId',
-        select: 'size unit price stock',
-      })
       .sort({ lastUpdated: -1 })
       .skip(skip)
       .limit(limit)
@@ -117,11 +113,12 @@ export async function syncStockFromVariants(req: AuthenticatedRequest, res: Resp
 
   let synced = 0;
   for (const product of products) {
+    const prodId = String(product._id);
     for (const variant of product.variants) {
-      await initializeStockLevel(product.id, variant.id.toString(), variant.stock);
+      await initializeStockLevel(prodId, String(variant._id), variant.stock);
       synced++;
     }
   }
 
-  res.json({ success: true, data: { message: `Synced ${synced} variants` } });
+  res.json({ success: true, data: { message: `Synced ${synced} variants`, synced } });
 }

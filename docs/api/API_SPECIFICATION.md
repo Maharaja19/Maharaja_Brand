@@ -39,12 +39,14 @@ interface ApiResponse<T> {
 ### B. Products (`/api/products`)
 | Method | Path | Status in Code | Notes / Gaps vs. Approved `SRS` |
 |--------|------|----------------|---------------------------------|
-| `GET` | `/api/products` | **Implemented (Unverified)** | Paginated search, category, price, inStock, tags, sort. |
-| `GET` | `/api/products/featured` | **Implemented (Unverified)** | Featured active products. |
-| `GET` | `/api/products/categories` | **Implemented (Unverified)** | Category counts. |
-| `GET` | `/api/products/:id` | **Implemented (Unverified)** | Product detail by MongoId. |
-| `POST/PUT/DELETE/PATCH` | `/api/products/*` | **Incomplete (Model Gap)** | Supports fixed retail variants only; lacks `sellingMethod` (`fixed-pack` / `loose-weight` / `both`) per `FR-PROD-005..008`. |
-| `POST` | `/api/products/:id/images` | **Not Implemented** | `services/cloudinary.ts` exists but no upload route/multer is wired (`SRS §5.5`). |
+| `GET` | `/api/products` | **Implemented & Tested** | Paginated search, category, price, inStock, tags, sort. Public responses strip `createdBy`/`updatedBy`. |
+| `GET` | `/api/products/featured` | **Implemented & Tested** | Featured active products (sanitized public fields). |
+| `GET` | `/api/products/categories` | **Implemented & Tested** | Category counts. |
+| `GET` | `/api/products/:id` | **Implemented & Tested** | Product detail by MongoId (sanitized public fields). |
+| `POST` | `/api/products/:id/validate-packaging` | **Implemented & Tested** | Validates single/mixed wholesale packet breakdowns (`50g`, `100g`, `250g`, `500g`, etc.) against configured product options; returns exact `stockQuantityToConsume` in `stockUnit` (never packet count). |
+| `POST/PUT/DELETE/PATCH` | `/api/products/*` | **Implemented & Tested** | Supports optional `sellingMethod`, `stockUnit`, `packagingOptions`; `updateProduct` initializes `StockLevelModel` for newly added variants. |
+| `GET` | `/api/products/images/status` | **Implemented & Tested** | Admin-only (`products:write`); reports `{ provider: 'cloudinary', configured: boolean }` with no secrets exposed. |
+| `POST` | `/api/products/:id/images` | **Not Implemented (Credentials Pending)** | `services/cloudinary.ts` upload helpers exist, but no multipart upload route is mounted until Cloudinary credentials are configured and verified. |
 
 ### C. Cart (`/api/cart`)
 | Method | Path | Status in Code | Notes / Gaps vs. Approved `SRS` |
@@ -66,7 +68,7 @@ interface ApiResponse<T> {
 | `POST` | `/api/orders/:id/modification-request` | **Planned (Phase 1)** | Required by `FR-CHANGE-001..005`. |
 
 ### E. Inventory, Settings, Offers, Notifications, Reviews, Admin Users, AI
-- **Inventory (`/api/inventory/*`):** **Partially Fixed (Unverified)** — `reserveStock` now checks `(available - reserved) >= qty`, uses real `order._id` `ObjectId`s, adds idempotency checks, and syncs `ProductModel.variants.$.stock` on deduction; `getStockLevels` still calls `.populate('variantId')` on embedded subdocs.
+- **Inventory (`/api/inventory/*`):** **Fixed & Tested (Batch 3)** — `StockLevelModel` is the authoritative inventory source; `adjustStock` and `confirmStockDeduction` both sync `ProductModel.variants.$.stock` transactionally, prevent deductions below `reserved` (no negative unreserved stock), prevent duplicate movements when `referenceType`/`referenceId` match, and `syncStockFromVariants` uses `_id` safely on `.lean()`. No-op `.populate('variantId')` removed.
 - **Settings (`/api/settings/*`):** **Fixed in Code (Unverified)** — `GET /public` returns public shop settings; `GET /` and `PUT /` now pass through `sanitizeAdminSettings()` to strip all Razorpay/Cloudinary/Gemini secrets (`NFR-SEC-002`).
 - **Admin Users (`/api/admin/users/*`):** Implemented, **but** `ROLE_PERMISSIONS` (`super-admin`, `admin`, `manager`, `staff`) must be mapped to approved Father/Mother/Brother roles (`BRD §6.1`).
 - **Offers (`/api/offers/*`), Notifications (`/api/notifications/*`), Reviews (`/api/reviews/*`), AI (`/api/ai/*`):** Routes exist; offers are not applied in `placeOrder`, notifications have no external WhatsApp/SMS/push dispatch, and AI is post-MVP (`BRD §4.3`).

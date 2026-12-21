@@ -7,6 +7,23 @@ import { createOrder, updateOrderPayment, verifyPayment, contactCustomer, verify
 import { createRazorpayOrder, verifyPaymentSignature } from '../services/razorpay';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { Money } from '@maharaja-brands/shared';
+import {
+  validatePackagingBreakdown,
+  MeasurementUnit,
+  PackagingOptionConfig,
+  NormalizedPacketLine,
+} from '../utils/packaging';
+
+interface RawOrderItemInput {
+  productId: string;
+  variantId: string;
+  quantity: number;
+  packaging?: {
+    requestedTotalValue: number;
+    requestedUnit: MeasurementUnit;
+    breakdown: Array<{ size: string; packetCount: number }>;
+  };
+}
 
 interface PricedOrderItem {
   productId: string;
@@ -15,13 +32,19 @@ interface PricedOrderItem {
   variantSize: string;
   variantSku: string;
   quantity: number;
+  requestedTotalValue?: number;
+  requestedUnit?: MeasurementUnit;
+  totalPacketCount?: number;
+  stockUnit?: MeasurementUnit;
+  stockQuantityToConsume?: number;
+  packagingBreakdown?: NormalizedPacketLine[];
   unitPrice: Money;
   totalPrice: Money;
   image?: string;
 }
 
 async function calculateOrderPricing(
-  rawItems: Array<{ productId: string; variantId: string; quantity: number }>
+  rawItems: RawOrderItemInput[]
 ): Promise<{ items: PricedOrderItem[]; subtotal: Money; discount: Money; deliveryCharge: Money; tax: Money; total: Money }> {
   const items: PricedOrderItem[] = [];
   let subtotalPaise = 0;
@@ -41,12 +64,79 @@ async function calculateOrderPricing(
       isActive: boolean;
       stock: number;
       size: string;
+      unit: MeasurementUnit;
       sku: string;
       price: { regular: Money; sale?: Money };
     }>).find(v => v._id?.toString() === item.variantId);
 
     if (!variant || !variant.isActive) {
       throw new AppError(404, 'VARIANT_NOT_FOUND', `Variant ${item.variantId} not found or inactive`);
+    }
+
+    let stockQuantityToConsume = item.quantity;
+    let packagingFields: Partial<PricedOrderItem> = {};
+    let linePaise: number;
+    let unitPaise: number;
+
+    if (item.packaging) {
+      const allowedOptions: PackagingOptionConfig[] = (product.packagingOptions && product.packagingOptions.length > 0)
+        ? product.packagingOptions
+        : product.variants.map(v => ({
+            size: v.size,
+            weightValue: parseFloat(v.size) || 0,
+            unit: v.unit as MeasurementUnit,
+            price: v.price.sale ?? v.price.regular,
+            isActive: v.isActive,
+          }));
+
+      const validated = validatePackagingBreakdown({
+        requestedTotalValue: item.packaging.requestedTotalValue,
+        requestedUnit: item.packaging.requestedUnit,
+        stockUnit: (product.stockUnit || variant.unit || 'g') as MeasurementUnit,
+        allowedOptions,
+        breakdown: item.packaging.breakdown,
+      });
+
+      // Server-authoritative inventory quantity = actual total weight * item.quantity (NEVER packet count)
+      stockQuantityToConsume = validated.stockQuantityToConsume * item.quantity;
+
+      // Compute price from authoritative configured packet prices when present, else variant effective price
+      const allPacketsPriced = validated.breakdown.every(b => b.unitPrice && b.unitPrice.amount > 0);
+      if (allPacketsPriced) {
+        unitPaise = validated.breakdown.reduce(
+          (sum, b) => sum + Math.round(b.unitPrice!.amount * 100) * b.packetCount,
+          0
+        );
+      } else {
+        const effectiveAmount = variant.price.sale?.amount !== undefined && variant.price.sale.amount >= 0
+          ? variant.price.sale.amount
+          : variant.price.regular.amount;
+        unitPaise = Math.round(effectiveAmount * 100);
+      }
+
+      if (!Number.isFinite(unitPaise) || unitPaise <= 0) {
+        throw new AppError(400, 'INVALID_PRICE', `Invalid price configured for ${product.name.en} (${variant.size})`);
+      }
+
+      linePaise = unitPaise * item.quantity;
+      packagingFields = {
+        requestedTotalValue: validated.requestedTotalValue * item.quantity,
+        requestedUnit: validated.requestedUnit,
+        totalPacketCount: validated.totalPacketCount * item.quantity,
+        stockUnit: validated.stockUnit,
+        stockQuantityToConsume,
+        packagingBreakdown: validated.breakdown,
+      };
+    } else {
+      const effectiveAmount = variant.price.sale?.amount !== undefined && variant.price.sale.amount >= 0
+        ? variant.price.sale.amount
+        : variant.price.regular.amount;
+
+      unitPaise = Math.round(effectiveAmount * 100);
+      if (!Number.isFinite(unitPaise) || unitPaise <= 0) {
+        throw new AppError(400, 'INVALID_PRICE', `Invalid price configured for ${product.name.en} (${variant.size})`);
+      }
+      linePaise = unitPaise * item.quantity;
     }
 
     // Check authoritative StockLevelModel when present, accounting for existing reservations
@@ -59,20 +149,10 @@ async function calculateOrderPricing(
       ? Math.max(0, stockLevel.available - stockLevel.reserved)
       : variant.stock;
 
-    if (availableToSell < item.quantity) {
+    if (availableToSell < stockQuantityToConsume) {
       throw new AppError(400, 'OUT_OF_STOCK', `${product.name.en} (${variant.size}) is out of stock`);
     }
 
-    const effectiveAmount = variant.price.sale?.amount !== undefined && variant.price.sale.amount >= 0
-      ? variant.price.sale.amount
-      : variant.price.regular.amount;
-
-    const unitPaise = Math.round(effectiveAmount * 100);
-    if (!Number.isFinite(unitPaise) || unitPaise <= 0) {
-      throw new AppError(400, 'INVALID_PRICE', `Invalid price configured for ${product.name.en} (${variant.size})`);
-    }
-
-    const linePaise = unitPaise * item.quantity;
     subtotalPaise += linePaise;
 
     items.push({
@@ -82,6 +162,7 @@ async function calculateOrderPricing(
       variantSize: variant.size,
       variantSku: variant.sku,
       quantity: item.quantity,
+      ...packagingFields,
       unitPrice: { amount: unitPaise / 100, currency: 'INR' },
       totalPrice: { amount: linePaise / 100, currency: 'INR' },
       image: (product.images as Array<{ url: string }>)?.[0]?.url,

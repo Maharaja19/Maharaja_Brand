@@ -35,6 +35,20 @@ export interface CreateOrderServiceParams {
     variantSize: string;
     variantSku: string;
     quantity: number;
+    requestedTotalValue?: number;
+    requestedUnit?: 'g' | 'kg' | 'pcs' | 'ml' | 'l';
+    totalPacketCount?: number;
+    stockUnit?: 'g' | 'kg' | 'pcs' | 'ml' | 'l';
+    stockQuantityToConsume?: number;
+    packagingBreakdown?: Array<{
+      size: string;
+      weightValue: number;
+      unit: 'g' | 'kg' | 'pcs' | 'ml' | 'l';
+      baseWeightPerPacket: number;
+      packetCount: number;
+      totalBaseWeight: number;
+      unitPrice?: Money;
+    }>;
     unitPrice: Money;
     totalPrice: Money;
     image?: string;
@@ -103,12 +117,13 @@ export async function createOrder(params: CreateOrderServiceParams): Promise<Ord
   try {
     let createdOrder: Parameters<typeof convertMongooseOrder>[0] | null = null;
     await session.withTransaction(async () => {
-      // Reserve stock for all items using the actual order ObjectId
+      // Reserve stock for all items using authoritative weight/stock quantity (never packet count)
       for (const item of params.items) {
+        const qtyToReserve = item.stockQuantityToConsume ?? item.quantity;
         await reserveStock({
           productId: item.productId,
           variantId: item.variantId,
-          quantity: item.quantity,
+          quantity: qtyToReserve,
           orderId: orderId.toHexString(),
           performedBy: 'system',
         }, session);
@@ -206,12 +221,13 @@ export async function verifyPayment(orderId: string, adminId: string, adminName:
         throw new AppError(400, 'INVALID_STATUS', `Cannot verify payment for order in status ${existingOrder.status}`);
       }
 
-      // Atomically deduct stock for EVERY item in the order (rolls back on any failure)
+      // Atomically deduct stock for EVERY item in the order (using authoritative weight/stock quantity)
       for (const item of existingOrder.items) {
+        const qtyToDeduct = (item as { stockQuantityToConsume?: number }).stockQuantityToConsume ?? item.quantity;
         await confirmStockDeduction(
           item.productId.toString(),
           item.variantId.toString(),
-          item.quantity,
+          qtyToDeduct,
           existingOrder._id.toString(),
           adminId,
           session
@@ -460,10 +476,11 @@ export async function cancelOrder(
       // Release reserved stock only if stock has not already been confirmed/deducted
       if (!existing.verification?.paymentVerified) {
         for (const item of existing.items) {
+          const qtyToRelease = (item as { stockQuantityToConsume?: number }).stockQuantityToConsume ?? item.quantity;
           await releaseStock({
             productId: item.productId.toString(),
             variantId: item.variantId.toString(),
-            quantity: item.quantity,
+            quantity: qtyToRelease,
             orderId: existing._id.toString(),
             performedBy: actorId,
           }, session);

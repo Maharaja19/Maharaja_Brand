@@ -3,10 +3,16 @@ import { env } from '../config/env';
 
 let isConfigured = false;
 
+export function isCloudinaryConfigured(): boolean {
+  return Boolean(
+    env.cloudinary.cloudName && env.cloudinary.apiKey && env.cloudinary.apiSecret
+  );
+}
+
 export function configureCloudinary(): void {
   if (isConfigured) return;
 
-  if (!env.cloudinary.cloudName || !env.cloudinary.apiKey || !env.cloudinary.apiSecret) {
+  if (!isCloudinaryConfigured()) {
     throw new Error('Cloudinary credentials not configured');
   }
 

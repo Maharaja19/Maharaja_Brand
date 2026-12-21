@@ -46,10 +46,40 @@ export const productVariantSchema = z.object({
 });
 
 export const productImageSchema = z.object({
-  url: z.string().url(),
+  url: z.string().min(1).max(2048).refine(
+    (val) => {
+      if (val.startsWith('/') && !val.startsWith('//') && !val.includes('..')) {
+        return true;
+      }
+      try {
+        const parsed = new URL(val);
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+      } catch {
+        return false;
+      }
+    },
+    { message: 'Image URL must be a valid http(s) URL or relative path starting with /' }
+  ),
   alt: z.string().min(1).max(200),
   isPrimary: z.boolean().default(false),
   sortOrder: z.number().int().min(0).default(0),
+});
+
+export const packagingOptionSchema = z.object({
+  size: z.string().min(1).max(50),
+  weightValue: z.number().positive(),
+  unit: z.enum(['g', 'kg', 'pcs', 'ml', 'l']),
+  price: moneySchema.optional(),
+  isActive: z.boolean().default(true),
+});
+
+export const validatePackagingSchema = z.object({
+  requestedTotalValue: z.number().positive(),
+  requestedUnit: z.enum(['g', 'kg', 'pcs', 'ml', 'l']),
+  breakdown: z.array(z.object({
+    size: z.string().min(1).max(50),
+    packetCount: z.number().int().positive(),
+  })).min(1),
 });
 
 export const createProductSchema = z.object({
@@ -64,6 +94,9 @@ export const createProductSchema = z.object({
   category: z.enum(['spices', 'pulses', 'rice', 'flour', 'oil', 'snacks', 'beverages', 'personal-care', 'household', 'special']),
   subCategory: z.string().max(100).optional(),
   brand: z.string().max(100).default('Maharaja Brands'),
+  sellingMethod: z.enum(['fixed-pack', 'loose-weight', 'both']).optional(),
+  stockUnit: z.enum(['g', 'kg', 'pcs', 'ml', 'l']).optional(),
+  packagingOptions: z.array(packagingOptionSchema).optional(),
   variants: z.array(productVariantSchema).min(1),
   images: z.array(productImageSchema).default([]),
   tags: z.array(z.string().max(50)).default([]),
@@ -112,6 +145,7 @@ export const createOrderSchema = z.object({
     productId: z.string().regex(/^[0-9a-fA-F]{24}$/),
     variantId: z.string().regex(/^[0-9a-fA-F]{24}$/),
     quantity: z.number().int().min(1).max(100),
+    packaging: validatePackagingSchema.optional(),
   })).min(1),
   deliveryType: z.enum(['delivery', 'pickup']),
   deliveryAddress: addressSchema.optional(),
@@ -127,6 +161,7 @@ export const createRazorpayOrderSchema = z.object({
     productId: z.string().regex(/^[0-9a-fA-F]{24}$/),
     variantId: z.string().regex(/^[0-9a-fA-F]{24}$/),
     quantity: z.number().int().min(1).max(100),
+    packaging: validatePackagingSchema.optional(),
   })).min(1).optional(),
   receipt: z.string().min(1).max(100).optional(),
   notes: z.record(z.string()).optional(),

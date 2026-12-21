@@ -154,7 +154,7 @@ export async function addToCart(req: AuthenticatedRequest, res: Response): Promi
 
   res.json({
     success: true,
-    data: { message: 'Added to cart', itemCount: cart.items.length },
+    data: { message: 'Added to cart', itemCount: cart.items.reduce((sum, item) => sum + item.quantity, 0) },
   });
 }
 

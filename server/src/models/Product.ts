@@ -20,12 +20,23 @@ export interface IProductImage extends Document {
   sortOrder: number;
 }
 
+export interface IPackagingOption {
+  size: string;
+  weightValue: number;
+  unit: 'g' | 'kg' | 'pcs' | 'ml' | 'l';
+  price?: Money;
+  isActive: boolean;
+}
+
 export interface IProduct extends Document {
   name: { ta: string; en: string };
   description: { ta: string; en: string };
   category: ProductCategory;
   subCategory?: string;
   brand: string;
+  sellingMethod?: 'fixed-pack' | 'loose-weight' | 'both';
+  stockUnit?: 'g' | 'kg' | 'pcs' | 'ml' | 'l';
+  packagingOptions?: IPackagingOption[];
   variants: IProductVariant[];
   images: IProductImage[];
   tags: string[];
@@ -68,6 +79,14 @@ const ProductImageSchema = new Schema<IProductImage>({
   sortOrder: { type: Number, default: 0 },
 }, { _id: true, timestamps: false });
 
+const PackagingOptionSchema = new Schema<IPackagingOption>({
+  size: { type: String, required: true, trim: true },
+  weightValue: { type: Number, required: true, min: 0.001 },
+  unit: { type: String, required: true, enum: ['g', 'kg', 'pcs', 'ml', 'l'] },
+  price: { type: MoneySchema },
+  isActive: { type: Boolean, default: true },
+}, { _id: false });
+
 const ProductSchema = new Schema<IProduct>({
   name: {
     ta: { type: String, required: true, trim: true },
@@ -84,6 +103,9 @@ const ProductSchema = new Schema<IProduct>({
   },
   subCategory: { type: String, trim: true },
   brand: { type: String, required: true, trim: true, default: 'Maharaja Brands' },
+  sellingMethod: { type: String, enum: ['fixed-pack', 'loose-weight', 'both'], default: 'fixed-pack' },
+  stockUnit: { type: String, enum: ['g', 'kg', 'pcs', 'ml', 'l'], default: 'g' },
+  packagingOptions: { type: [PackagingOptionSchema], default: [] },
   variants: { type: [ProductVariantSchema], required: true, validate: (v: IProductVariant[]) => v.length > 0 },
   images: { type: [ProductImageSchema], default: [] },
   tags: [{ type: String, trim: true }],

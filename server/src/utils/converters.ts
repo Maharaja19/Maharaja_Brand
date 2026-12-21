@@ -15,6 +15,20 @@ interface MongooseOrderDoc {
     variantSize: string;
     variantSku: string;
     quantity: number;
+    requestedTotalValue?: number;
+    requestedUnit?: 'g' | 'kg' | 'pcs' | 'ml' | 'l';
+    totalPacketCount?: number;
+    stockUnit?: 'g' | 'kg' | 'pcs' | 'ml' | 'l';
+    stockQuantityToConsume?: number;
+    packagingBreakdown?: Array<{
+      size: string;
+      weightValue: number;
+      unit: 'g' | 'kg' | 'pcs' | 'ml' | 'l';
+      baseWeightPerPacket: number;
+      packetCount: number;
+      totalBaseWeight: number;
+      unitPrice?: Money;
+    }>;
     unitPrice: Money;
     totalPrice: Money;
     image?: string;
@@ -85,6 +99,12 @@ export function convertMongooseOrder(doc: MongooseOrderDoc): Order {
       variantSize: item.variantSize,
       variantSku: item.variantSku,
       quantity: item.quantity,
+      ...(item.requestedTotalValue !== undefined && { requestedTotalValue: item.requestedTotalValue }),
+      ...(item.requestedUnit !== undefined && { requestedUnit: item.requestedUnit }),
+      ...(item.totalPacketCount !== undefined && { totalPacketCount: item.totalPacketCount }),
+      ...(item.stockUnit !== undefined && { stockUnit: item.stockUnit }),
+      ...(item.stockQuantityToConsume !== undefined && { stockQuantityToConsume: item.stockQuantityToConsume }),
+      ...(item.packagingBreakdown !== undefined && { packagingBreakdown: item.packagingBreakdown }),
       unitPrice: item.unitPrice,
       totalPrice: item.totalPrice,
       image: item.image,

@@ -315,31 +315,71 @@ export async function confirmStockDeduction(
 }
 
 export async function adjustStock(params: AdjustStockParams): Promise<void> {
+  if (!Number.isFinite(params.quantity) || params.quantity <= 0) {
+    throw new Error('Adjustment quantity must be positive');
+  }
+
+  const productObjectId = new Types.ObjectId(params.productId);
+  const variantObjectId = new Types.ObjectId(params.variantId);
+  const absQty = Math.abs(params.quantity);
+  const isDeduction = params.type === 'out' || params.type === 'waste';
+  const delta = isDeduction ? -absQty : absQty;
+
   const session = await StockLevelModel.db?.startSession();
   if (!session) throw new Error('Database session not available');
 
   try {
     await session.withTransaction(async () => {
-      const update: Record<string, unknown> = {
-        $inc: { available: params.quantity },
-        $set: { lastUpdated: new Date() },
-      };
+      // Prevent duplicate adjustment movements when a referenceId is provided
+      if (params.referenceType && params.referenceId) {
+        const refObjectId = new Types.ObjectId(params.referenceId);
+        const existing = await InventoryMovementModel.findOne({
+          productId: productObjectId,
+          variantId: variantObjectId,
+          type: params.type,
+          referenceType: params.referenceType,
+          referenceId: refObjectId,
+          reason: params.reason,
+        }).session(session).lean();
 
-      if (params.type === 'out' || params.type === 'waste') {
-        update.$inc = { available: -Math.abs(params.quantity) };
+        if (existing) {
+          return;
+        }
       }
 
-      await StockLevelModel.findOneAndUpdate(
-        { variantId: new Types.ObjectId(params.variantId) },
-        update,
-        { upsert: true, new: true, session }
+      const filter: Record<string, unknown> = {
+        productId: productObjectId,
+        variantId: variantObjectId,
+      };
+      if (isDeduction) {
+        filter.$expr = { $gte: [{ $subtract: ['$available', '$reserved'] }, absQty] };
+      }
+
+      const updatedStock = await StockLevelModel.findOneAndUpdate(
+        filter,
+        {
+          $inc: { available: delta, total: delta },
+          $set: { lastUpdated: new Date() },
+        },
+        { upsert: !isDeduction, new: true, session }
+      );
+
+      if (!updatedStock) {
+        throw new Error(`Insufficient unreserved stock to adjust variant ${params.variantId}`);
+      }
+
+      // Sync authoritative StockLevelModel available stock back to legacy ProductModel.variants[].stock
+      await ProductModel.findOneAndUpdate(
+        { _id: productObjectId, 'variants._id': variantObjectId },
+        { $set: { 'variants.$.stock': updatedStock.available } },
+        { session }
       );
 
       await InventoryMovementModel.create([{
-        productId: new Types.ObjectId(params.productId),
-        variantId: new Types.ObjectId(params.variantId),
+        productId: productObjectId,
+        variantId: variantObjectId,
         type: params.type,
-        quantity: Math.abs(params.quantity),
+        quantity: absQty,
         reason: params.reason,
         referenceType: params.referenceType,
         referenceId: params.referenceId ? new Types.ObjectId(params.referenceId) : undefined,

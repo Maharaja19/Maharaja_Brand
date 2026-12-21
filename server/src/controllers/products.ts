@@ -1,10 +1,20 @@
 import { Request, Response } from 'express';
 import { Types } from 'mongoose';
 import { ProductModel } from '../models';
-import { createProductSchema, updateProductSchema, searchFiltersSchema } from '../validators/schemas';
+import { createProductSchema, updateProductSchema, searchFiltersSchema, validatePackagingSchema } from '../validators/schemas';
 import { AppError } from '../middleware/errorHandler';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { initializeStockLevel } from '../services/inventory';
+import { validatePackagingBreakdown, MeasurementUnit, PackagingOptionConfig } from '../utils/packaging';
+import { isCloudinaryConfigured } from '../services/cloudinary';
+
+function toPublicProduct(doc: Record<string, unknown>) {
+  const { createdBy: _cb, updatedBy: _ub, ...publicFields } = doc;
+  return {
+    ...publicFields,
+    id: doc._id ? String(doc._id) : doc.id,
+  };
+}
 
 export async function getProducts(req: Request, res: Response): Promise<void> {
   const filters = searchFiltersSchema.parse(req.query);
@@ -74,7 +84,7 @@ export async function getProducts(req: Request, res: Response): Promise<void> {
 
   res.json({
     success: true,
-    data: products,
+    data: products.map(p => toPublicProduct(p as unknown as Record<string, unknown>)),
     meta: {
       page,
       limit,
@@ -94,7 +104,7 @@ export async function getFeaturedProducts(req: Request, res: Response): Promise<
 
   res.json({
     success: true,
-    data: products,
+    data: products.map(p => toPublicProduct(p as unknown as Record<string, unknown>)),
   });
 }
 
@@ -113,7 +123,7 @@ export async function getProductById(req: Request, res: Response): Promise<void>
 
   res.json({
     success: true,
-    data: product,
+    data: toPublicProduct(product as unknown as Record<string, unknown>),
   });
 }
 
@@ -163,6 +173,12 @@ export async function updateProduct(req: AuthenticatedRequest, res: Response): P
 
   if (!product) {
     throw new AppError(404, 'PRODUCT_NOT_FOUND', 'Product not found');
+  }
+
+  if (data.variants) {
+    for (const variant of product.variants) {
+      await initializeStockLevel(String(product._id), String(variant._id), variant.stock);
+    }
   }
 
   res.json({
@@ -222,5 +238,51 @@ export async function getCategories(req: Request, res: Response): Promise<void> 
   res.json({
     success: true,
     data: categories,
+  });
+}
+
+export async function validateProductPackaging(req: Request, res: Response): Promise<void> {
+  const { id } = req.params;
+  if (!Types.ObjectId.isValid(id)) {
+    throw new AppError(400, 'INVALID_ID', 'Invalid product ID');
+  }
+
+  const payload = validatePackagingSchema.parse(req.body);
+  const product = await ProductModel.findById(id).lean();
+  if (!product || !product.isActive) {
+    throw new AppError(404, 'PRODUCT_NOT_FOUND', 'Product not found or inactive');
+  }
+
+  const allowedOptions: PackagingOptionConfig[] = (product.packagingOptions && product.packagingOptions.length > 0)
+    ? product.packagingOptions
+    : product.variants.map(v => ({
+        size: v.size,
+        weightValue: parseFloat(v.size) || 0,
+        unit: v.unit as MeasurementUnit,
+        price: v.price.sale ?? v.price.regular,
+        isActive: v.isActive,
+      }));
+
+  const result = validatePackagingBreakdown({
+    requestedTotalValue: payload.requestedTotalValue,
+    requestedUnit: payload.requestedUnit,
+    stockUnit: (product.stockUnit || 'g') as MeasurementUnit,
+    allowedOptions,
+    breakdown: payload.breakdown,
+  });
+
+  res.json({
+    success: true,
+    data: result,
+  });
+}
+
+export async function getImageUploadStatus(_req: AuthenticatedRequest, res: Response): Promise<void> {
+  res.json({
+    success: true,
+    data: {
+      provider: 'cloudinary',
+      configured: isCloudinaryConfigured(),
+    },
   });
 }

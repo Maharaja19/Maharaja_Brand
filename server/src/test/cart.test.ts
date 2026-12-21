@@ -5,11 +5,13 @@ import cookieParser from 'cookie-parser';
 import cartRoutes from '../routes/cart';
 import { CartModel, ProductModel, UserModel } from '../models';
 import { generateAccessToken } from '../middleware/auth';
+import { errorHandler } from '../middleware/errorHandler';
 
 const app = express();
 app.use(express.json());
 app.use(cookieParser());
 app.use('/api/cart', cartRoutes);
+app.use(errorHandler);
 
 describe('Cart', () => {
   let userToken: string;
@@ -127,7 +129,8 @@ describe('Cart', () => {
         .expect(200);
 
       expect(res.body.data.items).toHaveLength(1);
-      expect(res.body.data.items[0].productId.toString()).toBe(productId);
+      const itemProductId = res.body.data.items[0].productId;
+      expect(typeof itemProductId === 'object' ? itemProductId._id : itemProductId).toBe(productId);
     });
 
     it('should filter out out-of-stock variants', async () => {
@@ -226,7 +229,7 @@ describe('Cart', () => {
         .expect(400);
 
       expect(res.body.success).toBe(false);
-      expect(res.body.error.code).toBe('INVALID_ID');
+      expect(res.body.error.code).toBe('VALIDATION_ERROR');
     });
 
     it('should reject inactive product', async () => {
@@ -321,7 +324,7 @@ describe('Cart', () => {
         .expect(400);
 
       expect(res.body.success).toBe(false);
-      expect(res.body.error.code).toBe('INVALID_QUANTITY');
+      expect(res.body.error.code).toBe('VALIDATION_ERROR');
     });
 
     it('should reject non-existent item', async () => {
@@ -366,7 +369,7 @@ describe('Cart', () => {
         .expect(400);
 
       expect(res.body.success).toBe(false);
-      expect(res.body.error.code).toBe('INVALID_ID');
+      expect(res.body.error.code).toBe('VALIDATION_ERROR');
     });
   });
 

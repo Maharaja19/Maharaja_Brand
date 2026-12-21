@@ -19,7 +19,8 @@
 | **Medium** | `POST /api/auth/logout` and admin logout did not revoke existing JWTs. | `server/src/controllers/auth.ts`, `middleware/auth.ts`, `models/User.ts`, `models/AdminUser.ts` | **Fixed & Tested** | `tokenVersion` incremented on customer (`POST /api/auth/logout`) and admin (`POST /api/auth/admin/logout`) logout and enforced in `authenticateUser`, `authenticateAdmin`, and `refreshToken`. |
 | **Medium** | `PUT /api/auth/profile` writes `req.body` fields without Zod/express-validator validation. | `server/src/controllers/auth.ts` | Add strict Zod schema (`NFR-SEC-006`). |
 | **Medium** | Global `sanitizeBody` strips `< > " ' &` on all string fields, corrupting passwords/URLs/prompts and skipping objects in arrays. | `server/src/middleware/validation.ts` | Replace global string mutation with per-route Zod validation + output encoding. |
-| **Medium** | `helmet({ contentSecurityPolicy: false })` disables CSP unconditionally. | `server/src/index.ts` | Configure environment-appropriate CSP in production. |
+| **Low** | Public product endpoints returned internal `createdBy`/`updatedBy` admin IDs. | `server/src/controllers/products.ts` | **Fixed & Tested** | `toPublicProduct()` strips `createdBy` and `updatedBy` from public product responses. |
+| **Low** | `helmet({ contentSecurityPolicy: false })` disables CSP unconditionally. | `server/src/index.ts` | **Open** | Configure environment-appropriate CSP in production. |
 
 ---
 

@@ -1,6 +1,16 @@
 import mongoose, { Document, Schema, Types } from 'mongoose';
 import { Order, OrderItem, OrderStatus, PaymentStatus, PaymentMethod, Money, Address, OrderTimelineEvent } from '@maharaja-brands/shared';
 
+export interface IOrderPackagingLine {
+  size: string;
+  weightValue: number;
+  unit: 'g' | 'kg' | 'pcs' | 'ml' | 'l';
+  baseWeightPerPacket: number;
+  packetCount: number;
+  totalBaseWeight: number;
+  unitPrice?: Money;
+}
+
 export interface IOrderItem extends Document {
   productId: Types.ObjectId;
   productName: { ta: string; en: string };
@@ -8,6 +18,12 @@ export interface IOrderItem extends Document {
   variantSize: string;
   variantSku: string;
   quantity: number;
+  requestedTotalValue?: number;
+  requestedUnit?: 'g' | 'kg' | 'pcs' | 'ml' | 'l';
+  totalPacketCount?: number;
+  stockUnit?: 'g' | 'kg' | 'pcs' | 'ml' | 'l';
+  stockQuantityToConsume?: number;
+  packagingBreakdown?: IOrderPackagingLine[];
   unitPrice: Money;
   totalPrice: Money;
   image?: string;
@@ -77,6 +93,16 @@ const MoneySchema = new Schema<Money>({
   currency: { type: String, required: true, enum: ['INR'], default: 'INR' },
 }, { _id: false });
 
+const OrderPackagingLineSchema = new Schema<IOrderPackagingLine>({
+  size: { type: String, required: true, trim: true },
+  weightValue: { type: Number, required: true, min: 0.001 },
+  unit: { type: String, required: true, enum: ['g', 'kg', 'pcs', 'ml', 'l'] },
+  baseWeightPerPacket: { type: Number, required: true, min: 1 },
+  packetCount: { type: Number, required: true, min: 1 },
+  totalBaseWeight: { type: Number, required: true, min: 1 },
+  unitPrice: { type: MoneySchema },
+}, { _id: false });
+
 const OrderItemSchema = new Schema<IOrderItem>({
   productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
   productName: {
@@ -87,6 +113,12 @@ const OrderItemSchema = new Schema<IOrderItem>({
   variantSize: { type: String, required: true, trim: true },
   variantSku: { type: String, required: true, trim: true },
   quantity: { type: Number, required: true, min: 1 },
+  requestedTotalValue: { type: Number, min: 0.001 },
+  requestedUnit: { type: String, enum: ['g', 'kg', 'pcs', 'ml', 'l'] },
+  totalPacketCount: { type: Number, min: 1 },
+  stockUnit: { type: String, enum: ['g', 'kg', 'pcs', 'ml', 'l'] },
+  stockQuantityToConsume: { type: Number, min: 0.001 },
+  packagingBreakdown: { type: [OrderPackagingLineSchema], default: undefined },
   unitPrice: { type: MoneySchema, required: true },
   totalPrice: { type: MoneySchema, required: true },
   image: { type: String },

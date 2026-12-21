@@ -5,10 +5,12 @@ import productRoutes from '../routes/products';
 import { ProductModel } from '../models';
 import { generateAccessToken } from '../middleware/auth';
 import { AdminUserModel } from '../models';
+import { errorHandler } from '../middleware/errorHandler';
 
 const app = express();
 app.use(express.json());
 app.use('/api/products', productRoutes);
+app.use(errorHandler);
 
 describe('Products', () => {
   let adminToken: string;
