@@ -103,10 +103,18 @@ export const createOrderSchema = z.object({
 });
 
 export const createRazorpayOrderSchema = z.object({
-  amount: moneySchema,
-  receipt: z.string().min(1).max(100),
+  orderId: z.string().regex(/^[0-9a-fA-F]{24}$/).optional(),
+  items: z.array(z.object({
+    productId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+    variantId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+    quantity: z.number().int().min(1).max(100),
+  })).min(1).optional(),
+  receipt: z.string().min(1).max(100).optional(),
   notes: z.record(z.string()).optional(),
-});
+}).refine(
+  (data) => Boolean(data.orderId) || Boolean(data.items && data.items.length > 0),
+  { message: 'Either orderId or items must be provided to calculate payment amount on the server' }
+);
 
 export const verifyPaymentSchema = z.object({
   razorpayOrderId: z.string(),

@@ -8,13 +8,13 @@
 
 ## 1. Confirmed Codebase Vulnerabilities (Open)
 
-| Severity | Issue | Verified Location | Required Remediation |
-|----------|-------|-------------------|----------------------|
-| **Critical** | `GET /api/settings/admin` returns the full `ShopSettings` document, exposing `razorpay.keySecret`, `webhookSecret`, `cloudinary.apiSecret`, and `gemini.apiKey`. | `server/src/controllers/settings.ts` | Project out/omit all secret fields from API responses (`NFR-SEC-002`). |
-| **Critical** | `createRazorpayOrderForCheckout` accepts `amount` directly from client request body instead of calculating server-side. | `server/src/controllers/orders.ts` | Recompute payable total server-side from verified products/orders (`FR-PAY-008`, `FR-CART-004`). |
-| **High** | `env.ts` has hardcoded fallback strings for `jwtSecret` and `jwtRefreshSecret`. | `server/src/config/env.ts` | Fail fast at startup if secrets are missing in `production` (`NFR-SEC-009`). |
-| **High** | OTP uses `Math.random()`, is stored plaintext, has no attempt lockout, and no SMS provider is wired. | `server/src/controllers/auth.ts` | Use `crypto.randomInt()`, hash OTPs, enforce attempt & resend limits, integrate SMS provider (`FR-AUTH-011`). |
-| **High** | `GET /api/orders/admin` is shadowed by `GET /api/orders/:id`. | `server/src/routes/orders.ts` | Register `/admin/*` routes before `/:id`. |
+| Severity | Issue | Verified Location | Status (Batch 1) | Required Remediation |
+|----------|-------|-------------------|------------------|----------------------|
+| **Critical** | `GET /api/settings` and `PUT /api/settings` could expose `razorpay.keySecret`, `webhookSecret`, `cloudinary.apiSecret`, and `gemini.apiKey` (e.g. on `save()`/`create()` responses). | `server/src/controllers/settings.ts` | **Fixed in Code (Tests Unverified)** | `sanitizeAdminSettings()` strips all credential objects and returns safe boolean `integrations` flags only. |
+| **Critical** | `createRazorpayOrderForCheckout` accepted `amount` directly from client request body instead of calculating server-side. | `server/src/controllers/orders.ts`, `validators/schemas.ts` | **Fixed in Code (Tests Unverified)** | Server recomputes total from authoritative `ProductModel` prices (`sale ?? regular`) or owned `orderId`, using integer paise. Ownership also enforced in `verifyRazorpayPayment`. |
+| **High** | `env.ts` has hardcoded fallback strings for `jwtSecret` and `jwtRefreshSecret`. | `server/src/config/env.ts` | **Open** | Fail fast at startup if secrets are missing in `production` (`NFR-SEC-009`). |
+| **High** | OTP uses `Math.random()`, is stored plaintext, has no attempt lockout, and no SMS provider is wired. | `server/src/controllers/auth.ts` | **Open** | Use `crypto.randomInt()`, hash OTPs, enforce attempt & resend limits, integrate SMS provider (`FR-AUTH-011`). |
+| **High** | `GET /api/orders/admin` was shadowed by `GET /api/orders/:id`. | `server/src/routes/orders.ts` | **Fixed in Code (Tests Unverified)** | Registered `/admin/*` routes before dynamic `/:id` routes. |
 | **Medium** | `PUT /api/auth/profile` writes `req.body` fields without Zod/express-validator validation. | `server/src/controllers/auth.ts` | Add strict Zod schema (`NFR-SEC-006`). |
 | **Medium** | Global `sanitizeBody` strips `< > " ' &` on all string fields, corrupting passwords/URLs/prompts and skipping objects in arrays. | `server/src/middleware/validation.ts` | Replace global string mutation with per-route Zod validation + output encoding. |
 | **Medium** | `helmet({ contentSecurityPolicy: false })` disables CSP unconditionally. | `server/src/index.ts` | Configure environment-appropriate CSP in production. |

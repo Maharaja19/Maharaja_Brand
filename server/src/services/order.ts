@@ -4,6 +4,25 @@ import { Order, OrderStatus, PaymentStatus, Money, OrderTimelineEvent } from '@m
 import { generateOrderNumber } from '@maharaja-brands/shared';
 import { reserveStock, releaseStock, confirmStockDeduction } from './inventory';
 import { convertMongooseOrder, convertMongooseOrders } from '../utils/converters';
+import { AppError } from '../middleware/errorHandler';
+
+const ALLOWED_ORDER_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
+  pending: ['payment_pending', 'payment_verified', 'customer_contacted', 'address_verified', 'confirmed', 'preparing', 'cancelled', 'failed'],
+  payment_pending: ['payment_verified', 'failed', 'cancelled'],
+  payment_verified: ['customer_contacted', 'address_verified', 'confirmed', 'preparing', 'cancelled', 'refunded'],
+  customer_contacted: ['address_verified', 'confirmed', 'preparing', 'cancelled'],
+  address_verified: ['confirmed', 'preparing', 'cancelled'],
+  confirmed: ['preparing', 'ready_for_dispatch', 'cancelled', 'refunded'],
+  preparing: ['ready_for_dispatch', 'dispatched', 'cancelled'],
+  ready_for_dispatch: ['dispatched', 'out_for_delivery', 'delivered', 'cancelled'],
+  dispatched: ['out_for_delivery', 'delivered', 'completed', 'cancelled'],
+  out_for_delivery: ['delivered', 'completed', 'cancelled'],
+  delivered: ['completed', 'refunded'],
+  completed: ['refunded'],
+  cancelled: [],
+  refunded: [],
+  failed: ['pending', 'payment_pending', 'cancelled'],
+};
 
 export interface CreateOrderServiceParams {
   userId: string;
@@ -55,18 +74,8 @@ export interface CreateOrderServiceParams {
 }
 
 export async function createOrder(params: CreateOrderServiceParams): Promise<Order> {
+  const orderId = new Types.ObjectId();
   const orderNumber = generateOrderNumber();
-
-  // Reserve stock for all items
-  for (const item of params.items) {
-    await reserveStock({
-      productId: item.productId,
-      variantId: item.variantId,
-      quantity: item.quantity,
-      orderId: orderNumber,
-      performedBy: 'system',
-    });
-  }
 
   const initialTimeline: OrderTimelineEvent[] = [
     {
@@ -88,34 +97,61 @@ export async function createOrder(params: CreateOrderServiceParams): Promise<Ord
     });
   }
 
-  const order = await OrderModel.create({
-    orderNumber,
-    userId: new Types.ObjectId(params.userId),
-    userName: params.userName,
-    userPhone: params.userPhone,
-    items: params.items,
-    subtotal: params.subtotal,
-    discount: params.discount,
-    deliveryCharge: params.deliveryCharge,
-    tax: params.tax,
-    total: params.total,
-    paymentMethod: params.paymentMethod,
-    paymentStatus: params.paymentMethod === 'cod' ? 'pending' : 'processing',
-    razorpayOrderId: params.razorpayOrderId,
-    status: params.paymentMethod === 'cod' ? 'pending' : 'payment_pending',
-    deliveryType: params.deliveryType,
-    deliveryAddress: params.deliveryAddress,
-    pickupAddress: params.pickupAddress,
-    deliveryInstructions: params.deliveryInstructions,
-    timeline: initialTimeline,
-    verification: {
-      paymentVerified: false,
-      customerContacted: false,
-      addressVerified: false,
-    },
-  });
+  const session = await OrderModel.db?.startSession();
+  if (!session) throw new Error('Database session not available');
 
-  return convertMongooseOrder(order.toObject());
+  try {
+    let createdOrder: Parameters<typeof convertMongooseOrder>[0] | null = null;
+    await session.withTransaction(async () => {
+      // Reserve stock for all items using the actual order ObjectId
+      for (const item of params.items) {
+        await reserveStock({
+          productId: item.productId,
+          variantId: item.variantId,
+          quantity: item.quantity,
+          orderId: orderId.toHexString(),
+          performedBy: 'system',
+        }, session);
+      }
+
+      const [order] = await OrderModel.create([{
+        _id: orderId,
+        orderNumber,
+        userId: new Types.ObjectId(params.userId),
+        userName: params.userName,
+        userPhone: params.userPhone,
+        items: params.items,
+        subtotal: params.subtotal,
+        discount: params.discount,
+        deliveryCharge: params.deliveryCharge,
+        tax: params.tax,
+        total: params.total,
+        paymentMethod: params.paymentMethod,
+        paymentStatus: params.paymentMethod === 'cod' ? 'pending' : 'processing',
+        razorpayOrderId: params.razorpayOrderId,
+        status: params.paymentMethod === 'cod' ? 'pending' : 'payment_pending',
+        deliveryType: params.deliveryType,
+        deliveryAddress: params.deliveryAddress,
+        pickupAddress: params.pickupAddress,
+        deliveryInstructions: params.deliveryInstructions,
+        timeline: initialTimeline,
+        verification: {
+          paymentVerified: false,
+          customerContacted: false,
+          addressVerified: false,
+        },
+      }], { session });
+
+      createdOrder = order.toObject() as unknown as Parameters<typeof convertMongooseOrder>[0];
+    });
+
+    if (!createdOrder) {
+      throw new Error('Failed to create order');
+    }
+    return convertMongooseOrder(createdOrder);
+  } finally {
+    await session.endSession();
+  }
 }
 
 export async function updateOrderPayment(
@@ -149,40 +185,69 @@ export async function updateOrderPayment(
 }
 
 export async function verifyPayment(orderId: string, adminId: string, adminName: string): Promise<Order | null> {
-  const order = await OrderModel.findByIdAndUpdate(
-    orderId,
-    {
-      $set: {
-        'verification.paymentVerified': true,
-        'verification.paymentVerifiedAt': new Date(),
-        'verification.paymentVerifiedBy': adminId,
-        status: 'payment_verified',
-      },
-      $push: {
-        timeline: {
-          status: 'payment_verified',
-          timestamp: new Date(),
-          actor: 'admin',
-          actorId: adminId,
-          actorName: adminName,
-          note: 'Payment verified by admin',
+  const session = await OrderModel.db?.startSession();
+  if (!session) throw new Error('Database session not available');
+
+  try {
+    let result: Parameters<typeof convertMongooseOrder>[0] | null = null;
+
+    await session.withTransaction(async () => {
+      const existingOrder = await OrderModel.findById(orderId).session(session).lean();
+      if (!existingOrder) {
+        return;
+      }
+
+      if (existingOrder.verification?.paymentVerified) {
+        result = existingOrder as unknown as Parameters<typeof convertMongooseOrder>[0];
+        return;
+      }
+
+      if (['cancelled', 'refunded'].includes(existingOrder.status)) {
+        throw new AppError(400, 'INVALID_STATUS', `Cannot verify payment for order in status ${existingOrder.status}`);
+      }
+
+      // Atomically deduct stock for EVERY item in the order (rolls back on any failure)
+      for (const item of existingOrder.items) {
+        await confirmStockDeduction(
+          item.productId.toString(),
+          item.variantId.toString(),
+          item.quantity,
+          existingOrder._id.toString(),
+          adminId,
+          session
+        );
+      }
+
+      const updated = await OrderModel.findByIdAndUpdate(
+        orderId,
+        {
+          $set: {
+            'verification.paymentVerified': true,
+            'verification.paymentVerifiedAt': new Date(),
+            'verification.paymentVerifiedBy': adminId,
+            status: 'payment_verified',
+          },
+          $push: {
+            timeline: {
+              status: 'payment_verified',
+              timestamp: new Date(),
+              actor: 'admin',
+              actorId: adminId,
+              actorName: adminName,
+              note: 'Payment verified by admin',
+            },
+          },
         },
-      },
-    },
-    { new: true }
-  ).lean();
+        { new: true, session }
+      ).lean();
 
-  if (order) {
-    await confirmStockDeduction(
-      order.items[0].productId.toString(),
-      order.items[0].variantId.toString(),
-      order.items[0].quantity,
-      order.orderNumber,
-      adminId
-    );
+      result = updated as unknown as Parameters<typeof convertMongooseOrder>[0] | null;
+    });
+
+    return result ? convertMongooseOrder(result) : null;
+  } finally {
+    await session.endSession();
   }
-
-  return order ? convertMongooseOrder(order) : null;
 }
 
 export async function contactCustomer(orderId: string, adminId: string, adminName: string): Promise<Order | null> {
@@ -246,7 +311,7 @@ export async function confirmOrder(orderId: string, adminId: string, adminName: 
                       order.verification.addressVerified;
   
   if (!allVerified) {
-    throw new Error('All verifications must be completed before confirming order');
+    throw new AppError(400, 'VERIFICATION_INCOMPLETE', 'All verifications must be completed before confirming order');
   }
 
   const updatedOrder = await OrderModel.findByIdAndUpdate(
@@ -271,7 +336,7 @@ export async function confirmOrder(orderId: string, adminId: string, adminName: 
     { new: true }
   ).lean();
 
-  return updatedOrder as Order | null;
+  return updatedOrder ? convertMongooseOrder(updatedOrder as unknown as Parameters<typeof convertMongooseOrder>[0]) : null;
 }
 
 export async function updateOrderStatus(
@@ -282,24 +347,47 @@ export async function updateOrderStatus(
   actor: 'admin' | 'system' = 'admin',
   note?: string
 ): Promise<Order | null> {
+  const existing = await OrderModel.findById(orderId).lean();
+  if (!existing) return null;
+
+  const currentStatus = existing.status as OrderStatus;
+  if (currentStatus !== status) {
+    const allowed = ALLOWED_ORDER_TRANSITIONS[currentStatus] || [];
+    if (!allowed.includes(status)) {
+      throw new AppError(400, 'INVALID_TRANSITION', `Cannot transition order from ${currentStatus} to ${status}`);
+    }
+  }
+
+  if (status === 'cancelled') {
+    return cancelOrder(orderId, actorId, actorName, note || 'Cancelled via status update', actor === 'system' ? 'admin' : actor);
+  }
+
+  const now = new Date();
+  const setFields: Record<string, unknown> = { status };
+  if (status === 'dispatched') {
+    setFields.dispatchedAt = now;
+    setFields.dispatchedBy = actorId;
+  } else if (status === 'delivered') {
+    setFields.deliveredAt = now;
+    setFields.deliveredBy = actorId;
+  } else if (status === 'completed') {
+    setFields.deliveredAt = existing.deliveredAt || now;
+  }
+
   const order = await OrderModel.findByIdAndUpdate(
     orderId,
     {
-      $set: { status },
+      $set: setFields,
       $push: {
         timeline: {
           status,
-          timestamp: new Date(),
+          timestamp: now,
           actor,
           actorId,
           actorName,
           note: note || `Status updated to ${status}`,
         },
       },
-      ...(status === 'dispatched' && { $set: { dispatchedAt: new Date(), dispatchedBy: actorId } }),
-      ...(status === 'delivered' && { $set: { deliveredAt: new Date(), deliveredBy: actorId } }),
-      ...(status === 'completed' && { $set: { deliveredAt: new Date() } }),
-      ...(status === 'cancelled' && { $set: { cancelledAt: new Date(), cancelledBy: actorId } }),
     },
     { new: true }
   ).lean();
@@ -314,44 +402,81 @@ export async function cancelOrder(
   reason: string,
   actor: 'admin' | 'customer' = 'admin'
 ): Promise<Order | null> {
-  const order = await OrderModel.findById(orderId).lean() as Order | null;
-  if (!order) return null;
+  const session = await OrderModel.db?.startSession();
+  if (!session) throw new Error('Database session not available');
 
-  // Release reserved stock
-  for (const item of order.items) {
-    await releaseStock({
-      productId: item.productId.toString(),
-      variantId: item.variantId.toString(),
-      quantity: item.quantity,
-      orderId: order.orderNumber,
-      performedBy: actorId,
-    });
-  }
+  try {
+    let result: Parameters<typeof convertMongooseOrder>[0] | null = null;
 
-  const updatedOrder = await OrderModel.findByIdAndUpdate(
-    orderId,
-    {
-      $set: {
-        status: 'cancelled',
-        cancelledAt: new Date(),
-        cancelledBy: actorId,
-        cancellationReason: reason,
-      },
-      $push: {
-        timeline: {
-          status: 'cancelled',
-          timestamp: new Date(),
-          actor,
-          actorId,
-          actorName,
-          note: `Order cancelled: ${reason}`,
+    await session.withTransaction(async () => {
+      const existing = await OrderModel.findById(orderId).session(session).lean();
+      if (!existing) {
+        return;
+      }
+
+      // Idempotent: already cancelled, do not release stock or push timeline again
+      if (existing.status === 'cancelled') {
+        result = existing as unknown as Parameters<typeof convertMongooseOrder>[0];
+        return;
+      }
+
+      if (['completed', 'delivered', 'refunded'].includes(existing.status)) {
+        throw new AppError(400, 'INVALID_STATUS', `Cannot cancel order in status ${existing.status}`);
+      }
+
+      const now = new Date();
+      const updatedOrder = await OrderModel.findOneAndUpdate(
+        {
+          _id: orderId,
+          status: { $nin: ['cancelled', 'completed', 'delivered', 'refunded'] },
         },
-      },
-    },
-    { new: true }
-  ).lean();
+        {
+          $set: {
+            status: 'cancelled',
+            cancelledAt: now,
+            cancelledBy: actorId,
+            cancellationReason: reason,
+          },
+          $push: {
+            timeline: {
+              status: 'cancelled',
+              timestamp: now,
+              actor,
+              actorId,
+              actorName,
+              note: `Order cancelled: ${reason}`,
+            },
+          },
+        },
+        { new: true, session }
+      ).lean();
 
-  return updatedOrder as Order | null;
+      if (!updatedOrder) {
+        const latest = await OrderModel.findById(orderId).session(session).lean();
+        result = latest as unknown as Parameters<typeof convertMongooseOrder>[0] | null;
+        return;
+      }
+
+      // Release reserved stock only if stock has not already been confirmed/deducted
+      if (!existing.verification?.paymentVerified) {
+        for (const item of existing.items) {
+          await releaseStock({
+            productId: item.productId.toString(),
+            variantId: item.variantId.toString(),
+            quantity: item.quantity,
+            orderId: existing._id.toString(),
+            performedBy: actorId,
+          }, session);
+        }
+      }
+
+      result = updatedOrder as unknown as Parameters<typeof convertMongooseOrder>[0];
+    });
+
+    return result ? convertMongooseOrder(result) : null;
+  } finally {
+    await session.endSession();
+  }
 }
 
 export async function getOrderById(orderId: string): Promise<Order | null> {

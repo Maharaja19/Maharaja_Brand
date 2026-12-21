@@ -48,6 +48,49 @@ export async function getPublicSettings(req: Request, res: Response): Promise<vo
   });
 }
 
+import { IShopSettings } from '../models/Settings';
+
+function sanitizeAdminSettings(settings: IShopSettings | Record<string, unknown>) {
+  const s = (typeof (settings as IShopSettings).toObject === 'function'
+    ? (settings as IShopSettings).toObject()
+    : settings) as Record<string, unknown>;
+
+  const razorpay = (s.razorpay || {}) as Record<string, unknown>;
+  const cloudinary = (s.cloudinary || {}) as Record<string, unknown>;
+  const gemini = (s.gemini || {}) as Record<string, unknown>;
+
+  return {
+    id: s.id ?? (s._id ? String(s._id) : undefined),
+    name: s.name,
+    tagline: s.tagline,
+    owner: s.owner,
+    phone: s.phone,
+    email: s.email,
+    address: s.address,
+    gstin: s.gstin,
+    pan: s.pan,
+    logo: s.logo,
+    favicon: s.favicon,
+    primaryColor: s.primaryColor,
+    secondaryColor: s.secondaryColor,
+    currency: s.currency,
+    language: s.language,
+    timezone: s.timezone,
+    delivery: s.delivery,
+    pickup: s.pickup,
+    maintenanceMode: s.maintenanceMode,
+    maintenanceMessage: s.maintenanceMessage,
+    integrations: {
+      razorpayTestMode: Boolean(razorpay.testMode),
+      razorpayConfigured: Boolean(razorpay.keyId),
+      cloudinaryConfigured: Boolean(cloudinary.cloudName),
+      geminiConfigured: Boolean(gemini.apiKey),
+    },
+    createdAt: s.createdAt,
+    updatedAt: s.updatedAt,
+  };
+}
+
 export async function getAdminSettings(req: AuthenticatedRequest, res: Response): Promise<void> {
   const settings = await ShopSettingsModel.findOne().lean();
 
@@ -57,7 +100,7 @@ export async function getAdminSettings(req: AuthenticatedRequest, res: Response)
 
   res.json({
     success: true,
-    data: settings,
+    data: sanitizeAdminSettings(settings),
   });
 }
 
@@ -91,7 +134,7 @@ export async function updateSettings(req: AuthenticatedRequest, res: Response): 
 
   res.json({
     success: true,
-    data: settings,
+    data: sanitizeAdminSettings(settings),
   });
 }
 

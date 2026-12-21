@@ -2,17 +2,20 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import request from 'supertest';
 import express from 'express';
 import cookieParser from 'cookie-parser';
+import crypto from 'crypto';
 import orderRoutes from '../routes/orders';
-import { OrderModel, ProductModel, UserModel } from '../models';
+import { OrderModel, ProductModel, UserModel, StockLevelModel } from '../models';
 import { generateAccessToken, generateRefreshToken } from '../middleware/auth';
 import { AdminUserModel } from '../models';
-import { createRazorpayOrder, verifyPaymentSignature } from '../services/razorpay';
-import { AppError } from '../middleware/errorHandler';
+import * as razorpayService from '../services/razorpay';
+import { env } from '../config/env';
+import { AppError, errorHandler } from '../middleware/errorHandler';
 
 const app = express();
 app.use(express.json());
 app.use(cookieParser());
 app.use('/api/orders', orderRoutes);
+app.use(errorHandler);
 
 describe('Orders', () => {
   let userToken: string;
@@ -24,8 +27,22 @@ describe('Orders', () => {
   beforeEach(async () => {
     await OrderModel.deleteMany({});
     await ProductModel.deleteMany({});
+    await StockLevelModel.deleteMany({});
     await UserModel.deleteMany({});
     await AdminUserModel.deleteMany({});
+
+    vi.spyOn(razorpayService, 'createRazorpayOrder').mockResolvedValue({
+      id: 'order_mock_123',
+      entity: 'order',
+      amount: 10000,
+      amount_paid: 0,
+      amount_due: 10000,
+      currency: 'INR',
+      receipt: 'test_receipt',
+      status: 'created',
+      attempts: 0,
+      created_at: Date.now(),
+    });
 
     const user = await UserModel.create({
       phone: '9486611573',
@@ -71,19 +88,27 @@ describe('Orders', () => {
     });
     productId = product.id;
     variantId = product.variants[0]._id.toString();
+
+    await StockLevelModel.create({
+      productId: product._id,
+      variantId: product.variants[0]._id,
+      available: 100,
+      reserved: 0,
+      total: 100,
+    });
   });
 
   describe('POST /api/orders/razorpay/create', () => {
-    it('should create Razorpay order for checkout', async () => {
+    it('should create Razorpay order using server-calculated amount from items', async () => {
       const res = await request(app)
         .post('/api/orders/razorpay/create')
         .set('Authorization', `Bearer ${userToken}`)
-        .send({ amount: { amount: 100, currency: 'INR' }, receipt: 'test_receipt' })
+        .send({ items: [{ productId, variantId, quantity: 2 }], receipt: 'test_receipt' })
         .expect(200);
 
       expect(res.body.success).toBe(true);
       expect(res.body.data.orderId).toBeDefined();
-      expect(res.body.data.amount).toBe(10000); // paise
+      expect(res.body.data.amount).toBe(10000); // 2 * ₹50 = ₹100 = 10000 paise
       expect(res.body.data.currency).toBe('INR');
     });
   });
@@ -117,7 +142,7 @@ describe('Orders', () => {
     });
 
     it('should place order with UPI payment', async () => {
-      const razorpayOrder = await createRazorpayOrder({ amount: { amount: 100, currency: 'INR' }, receipt: 'test' });
+      const razorpayOrder = await razorpayService.createRazorpayOrder({ amount: { amount: 100, currency: 'INR' }, receipt: 'test' });
 
       const res = await request(app)
         .post('/api/orders')
@@ -145,11 +170,16 @@ describe('Orders', () => {
     });
 
     it('should reject order with insufficient stock', async () => {
+      await StockLevelModel.findOneAndUpdate(
+        { productId, variantId },
+        { $set: { available: 5, reserved: 0, total: 5 } }
+      );
+
       const res = await request(app)
         .post('/api/orders')
         .set('Authorization', `Bearer ${userToken}`)
         .send({
-          items: [{ productId, variantId, quantity: 200 }],
+          items: [{ productId, variantId, quantity: 10 }],
           deliveryType: 'delivery',
           deliveryAddress: {
             type: 'home',
@@ -180,7 +210,7 @@ describe('Orders', () => {
 
   describe('POST /api/orders/razorpay/verify', () => {
     it('should verify Razorpay payment signature', async () => {
-      const razorpayOrder = await createRazorpayOrder({ amount: { amount: 100, currency: 'INR' }, receipt: 'test' });
+      const razorpayOrder = await razorpayService.createRazorpayOrder({ amount: { amount: 100, currency: 'INR' }, receipt: 'test' });
 
       const order = await OrderModel.create({
         orderNumber: 'MB240101001',
@@ -204,10 +234,10 @@ describe('Orders', () => {
 
       const paymentId = 'pay_test123';
       const body = `${razorpayOrder.id}|${paymentId}`;
-      const signature = vi.fn().mockReturnValue(require('crypto').createHmac('sha256', 'rzp_test_secret').update(body).digest('hex'));
-
-      // Mock the verifyPaymentSignature
-      vi.spyOn(require('../services/razorpay'), 'verifyPaymentSignature').mockReturnValue(true);
+      const signature = crypto
+        .createHmac('sha256', env.razorpay.keySecret || 'rzp_test_secret')
+        .update(body)
+        .digest('hex');
 
       const res = await request(app)
         .post('/api/orders/razorpay/verify')
@@ -215,7 +245,7 @@ describe('Orders', () => {
         .send({
           razorpayOrderId: razorpayOrder.id,
           razorpayPaymentId: paymentId,
-          razorpaySignature: signature(),
+          razorpaySignature: signature,
         })
         .expect(200);
 
@@ -323,6 +353,11 @@ describe('Orders', () => {
 
   describe('DELETE /api/orders/:id (user cancel)', () => {
     it('should cancel pending order', async () => {
+      await StockLevelModel.findOneAndUpdate(
+        { productId, variantId },
+        { $set: { available: 100, reserved: 1, total: 100 } }
+      );
+
       const order = await OrderModel.create({
         orderNumber: 'MB240101001',
         userId,
@@ -405,6 +440,11 @@ describe('Orders', () => {
 
     describe('POST /api/orders/admin/:id/verify', () => {
       it('should verify payment', async () => {
+        await StockLevelModel.findOneAndUpdate(
+          { productId, variantId },
+          { $set: { available: 100, reserved: 1, total: 100 } }
+        );
+
         const order = await OrderModel.create({
           orderNumber: 'MB240101001',
           userId,
@@ -541,7 +581,7 @@ describe('Orders', () => {
           total: { amount: 50, currency: 'INR' },
           paymentMethod: 'cod',
           paymentStatus: 'completed',
-          status: 'confirmed',
+          status: 'preparing',
           deliveryType: 'delivery',
           timeline: [],
           verification: { paymentVerified: true, customerContacted: true, addressVerified: true },

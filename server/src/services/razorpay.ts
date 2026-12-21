@@ -40,7 +40,7 @@ export interface RazorpayOrder {
 export async function createRazorpayOrder(params: CreateOrderParams): Promise<RazorpayOrder> {
   const razorpay = getRazorpayInstance();
   const order = await razorpay.orders.create({
-    amount: params.amount.amount * 100,
+    amount: Math.round(params.amount.amount * 100),
     currency: params.amount.currency,
     receipt: params.receipt,
     notes: params.notes,

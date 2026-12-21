@@ -10,9 +10,10 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
     pool: 'forks',
+    fileParallelism: false,
     poolOptions: {
       forks: {
-        singleFork: true,
+        singleFork: false,
       },
     },
   },

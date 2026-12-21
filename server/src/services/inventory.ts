@@ -1,6 +1,17 @@
-import { Types } from 'mongoose';
-import { StockLevelModel, InventoryMovementModel } from '../models';
+import { ClientSession, Types } from 'mongoose';
+import { StockLevelModel, InventoryMovementModel, ProductModel } from '../models';
 import { ProductVariant } from '@maharaja-brands/shared';
+
+function toOrderObjectId(orderId: string): Types.ObjectId {
+  if (!Types.ObjectId.isValid(orderId)) {
+    throw new Error(`Invalid order ObjectId reference: ${orderId}`);
+  }
+  return new Types.ObjectId(orderId);
+}
+
+const RESERVE_REASON_PREFIX = 'Reserved for order ';
+const RELEASE_REASON_PREFIX = 'Released from order ';
+const CONFIRM_REASON_PREFIX = 'Confirmed deduction for order ';
 
 export interface StockCheckResult {
   available: boolean;
@@ -75,68 +86,143 @@ export async function checkMultipleStock(
   return results;
 }
 
-export async function reserveStock(params: ReserveStockParams): Promise<boolean> {
+export async function reserveStock(params: ReserveStockParams, externalSession?: ClientSession): Promise<boolean> {
+  if (params.quantity <= 0) {
+    throw new Error('Reservation quantity must be positive');
+  }
+
+  const orderObjectId = toOrderObjectId(params.orderId);
+  const productObjectId = new Types.ObjectId(params.productId);
+  const variantObjectId = new Types.ObjectId(params.variantId);
+  const reason = `${RESERVE_REASON_PREFIX}${params.orderId}`;
+
+  const run = async (session: ClientSession): Promise<boolean> => {
+    const existing = await InventoryMovementModel.findOne({
+      referenceType: 'order',
+      referenceId: orderObjectId,
+      productId: productObjectId,
+      variantId: variantObjectId,
+      type: 'out',
+      reason,
+    }).session(session).lean();
+
+    if (existing) {
+      return true;
+    }
+
+    const stockLevel = await StockLevelModel.findOneAndUpdate(
+      {
+        productId: productObjectId,
+        variantId: variantObjectId,
+        $expr: { $gte: [{ $subtract: ['$available', '$reserved'] }, params.quantity] },
+      },
+      {
+        $inc: { reserved: params.quantity },
+        $set: { lastUpdated: new Date() },
+      },
+      { new: true, session }
+    );
+
+    if (!stockLevel) {
+      throw new Error(`Insufficient stock for variant ${params.variantId}`);
+    }
+
+    await InventoryMovementModel.create([{
+      productId: productObjectId,
+      variantId: variantObjectId,
+      type: 'out',
+      quantity: params.quantity,
+      reason,
+      referenceType: 'order',
+      referenceId: orderObjectId,
+      performedBy: params.performedBy,
+    }], { session });
+
+    return true;
+  };
+
+  if (externalSession) {
+    return run(externalSession);
+  }
+
   const session = await StockLevelModel.db?.startSession();
   if (!session) throw new Error('Database session not available');
 
   try {
+    let result = false;
     await session.withTransaction(async () => {
-      const stockLevel = await StockLevelModel.findOneAndUpdate(
-        { variantId: new Types.ObjectId(params.variantId), available: { $gte: params.quantity } },
-        {
-          $inc: { reserved: params.quantity },
-          $set: { lastUpdated: new Date() },
-        },
-        { new: true, session }
-      );
-
-      if (!stockLevel) {
-        throw new Error(`Insufficient stock for variant ${params.variantId}`);
-      }
-
-      await InventoryMovementModel.create([{
-        productId: new Types.ObjectId(params.productId),
-        variantId: new Types.ObjectId(params.variantId),
-        type: 'out',
-        quantity: params.quantity,
-        reason: `Reserved for order ${params.orderId}`,
-        referenceType: 'order',
-        referenceId: new Types.ObjectId(params.orderId),
-        performedBy: params.performedBy,
-      }], { session });
+      result = await run(session);
     });
-
-    return true;
+    return result;
   } finally {
     await session.endSession();
   }
 }
 
-export async function releaseStock(params: ReleaseStockParams): Promise<void> {
+export async function releaseStock(params: ReleaseStockParams, externalSession?: ClientSession): Promise<void> {
+  if (params.quantity <= 0) {
+    throw new Error('Release quantity must be positive');
+  }
+
+  const orderObjectId = toOrderObjectId(params.orderId);
+  const productObjectId = new Types.ObjectId(params.productId);
+  const variantObjectId = new Types.ObjectId(params.variantId);
+  const reason = `${RELEASE_REASON_PREFIX}${params.orderId}`;
+
+  const run = async (session: ClientSession): Promise<void> => {
+    const existing = await InventoryMovementModel.findOne({
+      referenceType: 'order',
+      referenceId: orderObjectId,
+      productId: productObjectId,
+      variantId: variantObjectId,
+      type: 'return',
+      reason,
+    }).session(session).lean();
+
+    if (existing) {
+      return;
+    }
+
+    const updated = await StockLevelModel.findOneAndUpdate(
+      {
+        productId: productObjectId,
+        variantId: variantObjectId,
+        reserved: { $gte: params.quantity },
+      },
+      {
+        $inc: { reserved: -params.quantity },
+        $set: { lastUpdated: new Date() },
+      },
+      { new: true, session }
+    );
+
+    if (!updated) {
+      throw new Error(`Insufficient reserved stock to release for variant ${params.variantId}`);
+    }
+
+    await InventoryMovementModel.create([{
+      productId: productObjectId,
+      variantId: variantObjectId,
+      type: 'return',
+      quantity: params.quantity,
+      reason,
+      referenceType: 'order',
+      referenceId: orderObjectId,
+      performedBy: params.performedBy,
+    }], { session });
+  };
+
+  if (externalSession) {
+    await run(externalSession);
+    return;
+  }
+
   const session = await StockLevelModel.db?.startSession();
   if (!session) throw new Error('Database session not available');
 
   try {
     await session.withTransaction(async () => {
-      await StockLevelModel.findOneAndUpdate(
-        { variantId: new Types.ObjectId(params.variantId), reserved: { $gte: params.quantity } },
-        {
-          $inc: { reserved: -params.quantity },
-          $set: { lastUpdated: new Date() },
-        },
-        { session }
-      );
-
-      await InventoryMovementModel.create([{
-        productId: new Types.ObjectId(params.productId),
-        variantId: new Types.ObjectId(params.variantId),
-        type: 'return',
-        quantity: params.quantity,
-        reason: `Released from order ${params.orderId}`,
-        referenceType: 'order',
-        referenceId: new Types.ObjectId(params.orderId),
-        performedBy: params.performedBy,
-      }], { session });
+      await run(session);
     });
   } finally {
     await session.endSession();
@@ -148,32 +234,80 @@ export async function confirmStockDeduction(
   variantId: string,
   quantity: number,
   orderId: string,
-  performedBy: string
+  performedBy: string,
+  externalSession?: ClientSession
 ): Promise<void> {
+  if (quantity <= 0) {
+    throw new Error('Deduction quantity must be positive');
+  }
+
+  const orderObjectId = toOrderObjectId(orderId);
+  const productObjectId = new Types.ObjectId(productId);
+  const variantObjectId = new Types.ObjectId(variantId);
+  const reason = `${CONFIRM_REASON_PREFIX}${orderId}`;
+
+  const run = async (session: ClientSession): Promise<void> => {
+    const existing = await InventoryMovementModel.findOne({
+      referenceType: 'order',
+      referenceId: orderObjectId,
+      productId: productObjectId,
+      variantId: variantObjectId,
+      type: 'out',
+      reason,
+    }).session(session).lean();
+
+    if (existing) {
+      return;
+    }
+
+    const updatedStock = await StockLevelModel.findOneAndUpdate(
+      {
+        productId: productObjectId,
+        variantId: variantObjectId,
+        available: { $gte: quantity },
+        reserved: { $gte: quantity },
+      },
+      {
+        $inc: { available: -quantity, reserved: -quantity },
+        $set: { lastUpdated: new Date() },
+      },
+      { new: true, session }
+    );
+
+    if (!updatedStock) {
+      throw new Error(`Insufficient stock or reservation to confirm deduction for variant ${variantId}`);
+    }
+
+    // Keep ProductModel variant stock synchronized with authoritative StockLevelModel
+    await ProductModel.findOneAndUpdate(
+      { _id: productObjectId, 'variants._id': variantObjectId },
+      { $set: { 'variants.$.stock': updatedStock.available } },
+      { session }
+    );
+
+    await InventoryMovementModel.create([{
+      productId: productObjectId,
+      variantId: variantObjectId,
+      type: 'out',
+      quantity,
+      reason,
+      referenceType: 'order',
+      referenceId: orderObjectId,
+      performedBy,
+    }], { session });
+  };
+
+  if (externalSession) {
+    await run(externalSession);
+    return;
+  }
+
   const session = await StockLevelModel.db?.startSession();
   if (!session) throw new Error('Database session not available');
 
   try {
     await session.withTransaction(async () => {
-      await StockLevelModel.findOneAndUpdate(
-        { variantId: new Types.ObjectId(variantId), available: { $gte: quantity }, reserved: { $gte: quantity } },
-        {
-          $inc: { available: -quantity, reserved: -quantity },
-          $set: { lastUpdated: new Date() },
-        },
-        { session }
-      );
-
-      await InventoryMovementModel.create([{
-        productId: new Types.ObjectId(productId),
-        variantId: new Types.ObjectId(variantId),
-        type: 'out',
-        quantity,
-        reason: `Order ${orderId} confirmed`,
-        referenceType: 'order',
-        referenceId: new Types.ObjectId(orderId),
-        performedBy,
-      }], { session });
+      await run(session);
     });
   } finally {
     await session.endSession();

@@ -54,19 +54,19 @@ interface ApiResponse<T> {
 ### D. Orders & Payments (`/api/orders`)
 | Method | Path | Status in Code | Notes / Gaps vs. Approved `SRS` |
 |--------|------|----------------|---------------------------------|
-| `POST` | `/api/orders/razorpay/create` | **Broken (Security)** | Trusts client-supplied `amount` instead of calculating server-side (`FR-PAY-008`). |
-| `POST` | `/api/orders/razorpay/verify` | **Implemented (Unverified)** | Verifies HMAC signature; lacks webhook backup. |
+| `POST` | `/api/orders/razorpay/create` | **Fixed in Code (Unverified)** | Computes total server-side from `items` (`sale ?? regular` in integer paise) or owned `orderId`; rejects requests without `items`/`orderId` and ignores client `amount` (`FR-PAY-008`). |
+| `POST` | `/api/orders/razorpay/verify` | **Fixed in Code (Unverified)** | Verifies HMAC signature **and** order ownership (`order.userId === req.user.id`); lacks webhook backup. |
 | `POST` | `/api/orders/razorpay/webhook` | **Not Implemented** | `verifyWebhookSignature` exists in `services/razorpay.ts` but no route/rawBody parser is mounted (`FR-PAY-003, NFR-SEC-007`). |
-| `POST` | `/api/orders` | **Broken** | Hardcodes `discount=0`, `deliveryCharge=0`, `tax=0`; ignores `sale` price, coupons, manual delivery charge (`FR-FUL-003`), and `source` (`FR-ORD-001`). |
-| `GET` | `/api/orders` / `/:id` / `DELETE /:id` | **Implemented (Unverified)** | Customer order history, detail, and cancellation. |
-| `GET` | `/api/orders/admin` | **Broken (Shadowed)** | **Shadowed by `GET /api/orders/:id`** in `server/src/routes/orders.ts` (`admin` treated as `:id` + `authenticateUser`). |
+| `POST` | `/api/orders` | **Partially Fixed (Unverified)** | Uses `sale ?? regular` price and integer paise via `calculateOrderPricing`; still hardcodes `discount=0`, `deliveryCharge=0`, `tax=0` and lacks `source` (`FR-ORD-001`). |
+| `GET` | `/api/orders` / `/:id` / `DELETE /:id` | **Updated (Unverified)** | `cancelOrder` is now idempotent and prevents duplicate stock release. |
+| `GET` | `/api/orders/admin` | **Fixed in Code (Unverified)** | Moved `/admin/*` routes above `/:id` in `server/src/routes/orders.ts`. |
 | `GET` | `/api/orders/admin/stats` | **Implemented (Unverified)** | Basic order stats. |
-| `POST` | `/api/orders/admin/:id/verify` | **Broken** | `verifyPayment` only deducts stock for `order.items[0]`; requires `orders:verify-payment` for all 4 actions; `addressVerified` blocks `PICKUP` orders. |
-| `PATCH / DELETE` | `/api/orders/admin/:id/status`, `/admin/:id` | **Implemented (Unverified)** | Status update and admin cancel. |
+| `POST` | `/api/orders/admin/:id/verify` | **Partially Fixed (Unverified)** | `verifyPayment` is now idempotent and deducts stock for **all** `order.items` in a transaction; still requires `orders:verify-payment` for all 4 actions and `addressVerified` for `pickup`. |
+| `PATCH / DELETE` | `/api/orders/admin/:id/status`, `/admin/:id` | **Fixed in Code (Unverified)** | Fixed duplicate `$set` bug in `updateOrderStatus`, added transition validation, and made `cancelOrder` idempotent. |
 | `POST` | `/api/orders/:id/modification-request` | **Planned (Phase 1)** | Required by `FR-CHANGE-001..005`. |
 
 ### E. Inventory, Settings, Offers, Notifications, Reviews, Admin Users, AI
-- **Inventory (`/api/inventory/*`):** **Broken** — `reserveStock` checks `available >= qty` instead of `(available - reserved) >= qty`, passes `orderNumber` string to `Types.ObjectId()`, and `getStockLevels` calls `.populate('variantId')` on embedded subdocs.
-- **Settings (`/api/settings/*`):** `GET /public` works; **`GET /admin` leaks Razorpay/Cloudinary/Gemini secrets** (`NFR-SEC-002` violation).
+- **Inventory (`/api/inventory/*`):** **Partially Fixed (Unverified)** — `reserveStock` now checks `(available - reserved) >= qty`, uses real `order._id` `ObjectId`s, adds idempotency checks, and syncs `ProductModel.variants.$.stock` on deduction; `getStockLevels` still calls `.populate('variantId')` on embedded subdocs.
+- **Settings (`/api/settings/*`):** **Fixed in Code (Unverified)** — `GET /public` returns public shop settings; `GET /` and `PUT /` now pass through `sanitizeAdminSettings()` to strip all Razorpay/Cloudinary/Gemini secrets (`NFR-SEC-002`).
 - **Admin Users (`/api/admin/users/*`):** Implemented, **but** `ROLE_PERMISSIONS` (`super-admin`, `admin`, `manager`, `staff`) must be mapped to approved Father/Mother/Brother roles (`BRD §6.1`).
 - **Offers (`/api/offers/*`), Notifications (`/api/notifications/*`), Reviews (`/api/reviews/*`), AI (`/api/ai/*`):** Routes exist; offers are not applied in `placeOrder`, notifications have no external WhatsApp/SMS/push dispatch, and AI is post-MVP (`BRD §4.3`).
