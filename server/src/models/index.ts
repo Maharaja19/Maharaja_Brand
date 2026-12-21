@@ -9,3 +9,5 @@ export * from './Offer';
 export * from './Notification';
 export * from './Review';
 export * from './AIChat';
+export * from './WebhookEvent';
+export * from './AuditLog';

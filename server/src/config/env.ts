@@ -2,6 +2,47 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
+const INSECURE_DEFAULT_SECRETS = new Set([
+  'your-super-secret-jwt-key-change-in-production',
+  'your-refresh-secret-key-change-in-production',
+  'changeme',
+  'secret',
+  'jwt-secret',
+]);
+
+const MIN_PRODUCTION_SECRET_LENGTH = 32;
+
+/**
+ * Validates required production security configuration (NFR-SEC-009).
+ * Throws with variable names only — never logs or includes secret values.
+ */
+export function validateEnv(targetEnv: NodeJS.ProcessEnv = process.env): void {
+  const mode = targetEnv.NODE_ENV || 'development';
+  if (mode !== 'production') {
+    return;
+  }
+
+  const jwtSecret = targetEnv.JWT_SECRET?.trim() || '';
+  const jwtRefreshSecret = targetEnv.JWT_REFRESH_SECRET?.trim() || '';
+  const errors: string[] = [];
+
+  if (!jwtSecret || INSECURE_DEFAULT_SECRETS.has(jwtSecret) || jwtSecret.length < MIN_PRODUCTION_SECRET_LENGTH) {
+    errors.push(`JWT_SECRET must be set to a strong non-default secret (min ${MIN_PRODUCTION_SECRET_LENGTH} chars) in production`);
+  }
+
+  if (!jwtRefreshSecret || INSECURE_DEFAULT_SECRETS.has(jwtRefreshSecret) || jwtRefreshSecret.length < MIN_PRODUCTION_SECRET_LENGTH) {
+    errors.push(`JWT_REFRESH_SECRET must be set to a strong non-default secret (min ${MIN_PRODUCTION_SECRET_LENGTH} chars) in production`);
+  }
+
+  if (jwtSecret && jwtRefreshSecret && jwtSecret === jwtRefreshSecret) {
+    errors.push('JWT_SECRET and JWT_REFRESH_SECRET must be different in production');
+  }
+
+  if (errors.length > 0) {
+    throw new Error(`Invalid production environment configuration: ${errors.join('; ')}`);
+  }
+}
+
 export const env = {
   nodeEnv: process.env.NODE_ENV || 'development',
   port: parseInt(process.env.PORT || '4000', 10),

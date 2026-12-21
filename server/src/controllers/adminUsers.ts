@@ -3,6 +3,7 @@ import { Types } from 'mongoose';
 import bcrypt from 'bcryptjs';
 import { AdminUserModel } from '../models';
 import { AppError } from '../middleware/errorHandler';
+import { recordAuditLog } from '../services/audit';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { PERMISSIONS, ROLE_PERMISSIONS } from '@maharaja-brands/shared';
 import { APPROVED_ROLE_PERMISSIONS } from '../config/roles';
@@ -68,6 +69,17 @@ export async function createAdminUser(req: AuthenticatedRequest, res: Response):
     isActive: true,
   });
 
+  await recordAuditLog({
+    actorId: req.admin!.id,
+    actorRole: 'admin',
+    actorName: req.admin!.name,
+    action: 'admin_user.create',
+    resourceType: 'admin_user',
+    resourceId: admin.id,
+    metadata: { role: admin.role, username: admin.username },
+    req,
+  });
+
   res.status(201).json({ success: true, data: admin });
 }
 
@@ -107,6 +119,17 @@ export async function updateAdminUser(req: AuthenticatedRequest, res: Response):
     throw new AppError(404, 'ADMIN_NOT_FOUND', 'Admin not found');
   }
 
+  await recordAuditLog({
+    actorId: req.admin!.id,
+    actorRole: 'admin',
+    actorName: req.admin!.name,
+    action: 'admin_user.update',
+    resourceType: 'admin_user',
+    resourceId: id,
+    metadata: { role, isActive },
+    req,
+  });
+
   res.json({ success: true, data: admin });
 }
 
@@ -126,6 +149,16 @@ export async function deleteAdminUser(req: AuthenticatedRequest, res: Response):
   if (!admin) {
     throw new AppError(404, 'ADMIN_NOT_FOUND', 'Admin not found');
   }
+
+  await recordAuditLog({
+    actorId: req.admin!.id,
+    actorRole: 'admin',
+    actorName: req.admin!.name,
+    action: 'admin_user.delete',
+    resourceType: 'admin_user',
+    resourceId: id,
+    req,
+  });
 
   res.json({ success: true, data: { message: 'Admin user deleted' } });
 }
@@ -149,6 +182,16 @@ export async function resetAdminPassword(req: AuthenticatedRequest, res: Respons
 
   admin.passwordHash = await bcrypt.hash(newPassword, 12);
   await admin.save();
+
+  await recordAuditLog({
+    actorId: req.admin!.id,
+    actorRole: 'admin',
+    actorName: req.admin!.name,
+    action: 'admin_user.reset_password',
+    resourceType: 'admin_user',
+    resourceId: id,
+    req,
+  });
 
   res.json({ success: true, data: { message: 'Password reset successful' } });
 }

@@ -10,6 +10,7 @@ import offerRoutes from './offers';
 import notificationRoutes from './notifications';
 import inventoryRoutes from './inventory';
 import reviewRoutes from './reviews';
+import auditRoutes from './audit';
 
 const router = Router();
 
@@ -24,5 +25,6 @@ router.use('/offers', offerRoutes);
 router.use('/notifications', notificationRoutes);
 router.use('/inventory', inventoryRoutes);
 router.use('/reviews', reviewRoutes);
+router.use('/audit', auditRoutes);
 
 export default router;

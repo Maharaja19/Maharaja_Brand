@@ -17,6 +17,7 @@ import {
   createCustomerSchema,
 } from '../validators/schemas';
 import { AppError } from '../middleware/errorHandler';
+import { recordAuditLog } from '../services/audit';
 import { normalizeIndianPhone } from '../utils/phone';
 import { getSmsProvider } from '../services/sms';
 import { env } from '../config/env';
@@ -286,6 +287,15 @@ export async function verifyOTP(req: Request, res: Response): Promise<void> {
 
   setAuthCookies(res, accessToken, refreshToken);
 
+  await recordAuditLog({
+    actorId: userId,
+    actorRole: 'customer',
+    action: 'auth.customer.login',
+    resourceType: 'user',
+    resourceId: userId,
+    req,
+  });
+
   res.json({
     success: true,
     data: {
@@ -324,6 +334,17 @@ export async function adminLogin(req: Request, res: Response): Promise<void> {
   const refreshToken = generateRefreshToken({ id: admin.id, type: 'admin', tokenVersion });
 
   setAuthCookies(res, accessToken, refreshToken);
+
+  await recordAuditLog({
+    actorId: admin.id,
+    actorRole: 'admin',
+    actorName: admin.name,
+    action: 'auth.admin.login',
+    resourceType: 'admin_user',
+    resourceId: admin.id,
+    metadata: { role: admin.role },
+    req,
+  });
 
   res.json({
     success: true,
@@ -396,6 +417,14 @@ export async function refreshToken(req: Request, res: Response): Promise<void> {
 export async function logout(req: AuthenticatedRequest, res: Response): Promise<void> {
   if (req.user) {
     await UserModel.findByIdAndUpdate(req.user.id, { $inc: { tokenVersion: 1 } });
+    await recordAuditLog({
+      actorId: req.user.id,
+      actorRole: 'customer',
+      action: 'auth.customer.logout',
+      resourceType: 'user',
+      resourceId: req.user.id,
+      req,
+    });
   }
 
   res.clearCookie('accessToken');
@@ -410,6 +439,15 @@ export async function logout(req: AuthenticatedRequest, res: Response): Promise<
 export async function adminLogout(req: AuthenticatedRequest, res: Response): Promise<void> {
   if (req.admin) {
     await AdminUserModel.findByIdAndUpdate(req.admin.id, { $inc: { tokenVersion: 1 } });
+    await recordAuditLog({
+      actorId: req.admin.id,
+      actorRole: 'admin',
+      actorName: req.admin.name,
+      action: 'auth.admin.logout',
+      resourceType: 'admin_user',
+      resourceId: req.admin.id,
+      req,
+    });
   }
 
   res.clearCookie('accessToken');

@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { Types } from 'mongoose';
-import { OrderModel, ProductModel, StockLevelModel, InventoryMovementModel, UserModel } from '../models';
+import { OrderModel, ProductModel, StockLevelModel, InventoryMovementModel, UserModel, WebhookEventModel } from '../models';
 import {
   createOrderSchema,
   createRazorpayOrderSchema,
@@ -20,7 +20,8 @@ import { createOrder, updateOrderPayment, verifyPayment, contactCustomer, verify
 import { reserveStock, releaseStock } from '../services/inventory';
 import { convertMongooseOrder } from '../utils/converters';
 import { normalizeIndianPhone } from '../utils/phone';
-import { createRazorpayOrder, verifyPaymentSignature } from '../services/razorpay';
+import { createRazorpayOrder, verifyPaymentSignature, verifyWebhookSignature } from '../services/razorpay';
+import { recordAuditLog } from '../services/audit';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { Money, Permission } from '@maharaja-brands/shared';
 import {
@@ -461,6 +462,17 @@ export async function adminUpdateOrderStatus(req: AuthenticatedRequest, res: Res
     throw new AppError(404, 'ORDER_NOT_FOUND', 'Order not found');
   }
 
+  await recordAuditLog({
+    actorId: req.admin!.id,
+    actorRole: 'admin',
+    actorName: req.admin!.name,
+    action: 'order.status.update',
+    resourceType: 'order',
+    resourceId: id,
+    metadata: { status, note },
+    req,
+  });
+
   res.json({
     success: true,
     data: order,
@@ -508,6 +520,17 @@ export async function adminVerifyOrderAction(req: AuthenticatedRequest, res: Res
   if (!order) {
     throw new AppError(404, 'ORDER_NOT_FOUND', 'Order not found');
   }
+
+  await recordAuditLog({
+    actorId: req.admin!.id,
+    actorRole: 'admin',
+    actorName: req.admin!.name,
+    action: `order.verify.${action}`,
+    resourceType: 'order',
+    resourceId: id,
+    metadata: { status: order.status },
+    req,
+  });
 
   res.json({
     success: true,
@@ -628,6 +651,17 @@ export async function adminUpdateOrderCharges(req: AuthenticatedRequest, res: Re
     { new: true }
   ).lean();
 
+  await recordAuditLog({
+    actorId: req.admin!.id,
+    actorRole: 'admin',
+    actorName: req.admin!.name,
+    action: 'order.charges.update',
+    resourceType: 'order',
+    resourceId: id,
+    metadata: { deliveryCharge: deliveryPaise / 100, discount: discountPaise / 100, total: totalPaise / 100 },
+    req,
+  });
+
   res.json({ success: true, data: convertMongooseOrder(updated!) });
 }
 
@@ -713,6 +747,17 @@ export async function adminRecordPayment(req: AuthenticatedRequest, res: Respons
     },
     { new: true }
   ).lean();
+
+  await recordAuditLog({
+    actorId: req.admin!.id,
+    actorRole: 'admin',
+    actorName: req.admin!.name,
+    action: 'order.payment.record',
+    resourceType: 'order',
+    resourceId: id,
+    metadata: { method: data.method, amount: newRecord.amount.amount, reference: data.reference, isFullyPaid },
+    req,
+  });
 
   res.json({ success: true, data: convertMongooseOrder(updated!) });
 }
@@ -947,10 +992,232 @@ export async function adminResolveModificationRequest(req: AuthenticatedRequest,
     throw new AppError(409, 'ALREADY_RESOLVED', 'Modification request was already resolved');
   }
 
+  await recordAuditLog({
+    actorId: req.admin!.id,
+    actorRole: 'admin',
+    actorName: req.admin!.name,
+    action: `order.modification_request.${decision}`,
+    resourceType: 'order',
+    resourceId: id,
+    metadata: { requestId, decision, previousTotal: reqEntry.previousTotal.amount },
+    req,
+  });
+
   res.json({
     success: true,
     data: convertMongooseOrder(updated),
   });
+}
+
+interface RazorpayWebhookPayload {
+  event?: string;
+  payload?: {
+    payment?: {
+      entity?: {
+        id?: string;
+        order_id?: string;
+        amount?: number;
+        status?: string;
+        notes?: Record<string, string>;
+      };
+    };
+    order?: {
+      entity?: {
+        id?: string;
+        amount?: number;
+        notes?: Record<string, string>;
+      };
+    };
+  };
+}
+
+/**
+ * Razorpay webhook handler (FR-PAY-003, NFR-SEC-007).
+ * Expects exact raw JSON Buffer from express.raw() before express.json()/sanitizeBody.
+ */
+export async function handleRazorpayWebhook(req: Request, res: Response): Promise<void> {
+  const signature = req.headers['x-razorpay-signature'];
+  if (typeof signature !== 'string' || !signature.trim()) {
+    throw new AppError(400, 'MISSING_SIGNATURE', 'Missing Razorpay webhook signature');
+  }
+
+  if (!Buffer.isBuffer(req.body)) {
+    throw new AppError(400, 'RAW_BODY_REQUIRED', 'Webhook raw request body is required for signature verification');
+  }
+
+  if (!verifyWebhookSignature(req.body, signature.trim())) {
+    await recordAuditLog({
+      actorRole: 'webhook',
+      actorName: 'razorpay',
+      action: 'webhook.razorpay.invalid_signature',
+      resourceType: 'webhook',
+      metadata: { reason: 'signature_mismatch' },
+      req,
+    });
+    throw new AppError(401, 'INVALID_SIGNATURE', 'Invalid Razorpay webhook signature');
+  }
+
+  let parsed: RazorpayWebhookPayload;
+  try {
+    parsed = JSON.parse(req.body.toString('utf8')) as RazorpayWebhookPayload;
+  } catch {
+    throw new AppError(400, 'INVALID_PAYLOAD', 'Malformed webhook JSON payload');
+  }
+
+  const eventType = typeof parsed.event === 'string' ? parsed.event : '';
+  if (!eventType) {
+    throw new AppError(400, 'INVALID_PAYLOAD', 'Webhook event type is required');
+  }
+
+  const paymentEntity = parsed.payload?.payment?.entity;
+  const orderEntity = parsed.payload?.order?.entity;
+  const razorpayOrderId = paymentEntity?.order_id || orderEntity?.id;
+  const razorpayPaymentId = paymentEntity?.id;
+  const notesOrderId = paymentEntity?.notes?.orderId || orderEntity?.notes?.orderId;
+
+  const headerEventId = req.headers['x-razorpay-event-id'];
+  const eventId = (typeof headerEventId === 'string' && headerEventId.trim())
+    ? headerEventId.trim()
+    : `${eventType}:${razorpayOrderId || 'none'}:${razorpayPaymentId || 'none'}`;
+
+  // Atomic claim-and-process lifecycle: prevents concurrent duplicate processing
+  // while allowing failed or stale (>5m) attempts to be retried safely.
+  const staleCutoff = new Date(Date.now() - 5 * 60 * 1000);
+  let claimedEventId: string | null = null;
+  try {
+    await WebhookEventModel.create({
+      provider: 'razorpay',
+      eventId,
+      eventType,
+      razorpayOrderId,
+      razorpayPaymentId,
+      status: 'processing',
+      processedAt: new Date(),
+    });
+    claimedEventId = eventId;
+  } catch (err: unknown) {
+    const code = (err as { code?: number })?.code;
+    if (code !== 11000) throw err;
+
+    const existing = await WebhookEventModel.findOne({ provider: 'razorpay', eventId }).lean();
+    if (existing && (existing.status === 'processed' || existing.status === 'ignored')) {
+      res.json({ success: true, data: { duplicate: true, eventId } });
+      return;
+    }
+
+    // Attempt atomic reclaim if previous attempt failed or went stale
+    const reclaimed = await WebhookEventModel.findOneAndUpdate(
+      {
+        provider: 'razorpay',
+        eventId,
+        $or: [
+          { status: 'failed' },
+          { status: 'processing', processedAt: { $lt: staleCutoff } },
+        ],
+      },
+      { $set: { status: 'processing', processedAt: new Date(), note: 'Retrying webhook processing' } },
+      { new: true }
+    ).lean();
+
+    if (!reclaimed) {
+      res.status(409).json({
+        success: false,
+        error: { code: 'WEBHOOK_IN_PROGRESS', message: 'Webhook event is currently being processed' },
+      });
+      return;
+    }
+    claimedEventId = eventId;
+  }
+
+  try {
+    // Only handle supported payment lifecycle events
+    if (!['payment.captured', 'order.paid', 'payment.failed'].includes(eventType)) {
+      await WebhookEventModel.updateOne(
+        { provider: 'razorpay', eventId: claimedEventId },
+        { $set: { status: 'ignored', note: 'Unhandled event type', processedAt: new Date() } }
+      );
+      res.json({ success: true, data: { ignored: true, eventId } });
+      return;
+    }
+
+    if (!razorpayOrderId) {
+      throw new AppError(400, 'INVALID_PAYLOAD', 'Webhook payload missing Razorpay order ID');
+    }
+
+    const order = await OrderModel.findOne({ razorpayOrderId }).lean();
+    if (!order) {
+      throw new AppError(404, 'ORDER_NOT_FOUND', 'No order associated with Razorpay order ID');
+    }
+
+    // Validate optional orderId association in notes
+    if (notesOrderId && notesOrderId !== order._id.toString()) {
+      throw new AppError(400, 'ORDER_ASSOCIATION_MISMATCH', 'Webhook orderId metadata does not match order');
+    }
+
+    // Validate amount when supplied by provider (integer paise)
+    const expectedPaise = Math.round(order.total.amount * 100);
+    const receivedPaise = typeof paymentEntity?.amount === 'number'
+      ? paymentEntity.amount
+      : orderEntity?.amount;
+    if (eventType !== 'payment.failed' && typeof receivedPaise === 'number' && receivedPaise !== expectedPaise) {
+      throw new AppError(400, 'AMOUNT_MISMATCH', 'Webhook payment amount does not match order total');
+    }
+
+    if (eventType === 'payment.captured' || eventType === 'order.paid') {
+      if (order.paymentStatus !== 'completed') {
+        await updateOrderPayment(
+          order._id.toString(),
+          razorpayPaymentId || order.razorpayPaymentId || '',
+          signature.trim()
+        );
+      }
+      if (!order.verification?.paymentVerified) {
+        await verifyPayment(order._id.toString(), 'razorpay-webhook', 'Razorpay Webhook');
+      }
+    } else if (eventType === 'payment.failed') {
+      if (!['completed', 'refunded'].includes(order.paymentStatus)) {
+        await OrderModel.findByIdAndUpdate(order._id, {
+          $set: {
+            razorpayPaymentId: razorpayPaymentId || order.razorpayPaymentId || '',
+            paymentStatus: 'failed',
+          },
+          $push: {
+            timeline: {
+              status: order.status,
+              timestamp: new Date(),
+              actor: 'system',
+              note: 'Payment failed via Razorpay webhook',
+            },
+          },
+        });
+      }
+    }
+
+    await WebhookEventModel.updateOne(
+      { provider: 'razorpay', eventId: claimedEventId },
+      { $set: { orderId: order._id.toString(), status: 'processed', processedAt: new Date() } }
+    );
+
+    await recordAuditLog({
+      actorRole: 'webhook',
+      actorName: 'razorpay',
+      action: `webhook.razorpay.${eventType}`,
+      resourceType: 'order',
+      resourceId: order._id.toString(),
+      metadata: { eventId, razorpayOrderId, razorpayPaymentId, amountPaise: receivedPaise },
+      req,
+    });
+
+    res.json({ success: true, data: { processed: true, eventId } });
+  } catch (err) {
+    // Mark failed so Razorpay retries can safely reclaim and reprocess
+    const note = err instanceof AppError ? err.code : 'Processing error';
+    await WebhookEventModel.updateOne(
+      { provider: 'razorpay', eventId: claimedEventId },
+      { $set: { status: 'failed', note, processedAt: new Date() } }
+    );
+    throw err;
+  }
 }
 
 export async function adminCancelOrder(req: AuthenticatedRequest, res: Response): Promise<void> {
@@ -966,6 +1233,17 @@ export async function adminCancelOrder(req: AuthenticatedRequest, res: Response)
   if (!order) {
     throw new AppError(404, 'ORDER_NOT_FOUND', 'Order not found');
   }
+
+  await recordAuditLog({
+    actorId: req.admin!.id,
+    actorRole: 'admin',
+    actorName: req.admin!.name,
+    action: 'order.cancel',
+    resourceType: 'order',
+    resourceId: id,
+    metadata: { reason: reason || 'Cancelled by admin' },
+    req,
+  });
 
   res.json({
     success: true,

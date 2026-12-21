@@ -4,12 +4,13 @@ import helmet from 'helmet';
 import compression from 'compression';
 import morgan from 'morgan';
 import cookieParser from 'cookie-parser';
-import rateLimit from 'express-rate-limit';
 import { connectDB } from './config/database';
-import { env } from './config/env';
+import { env, validateEnv } from './config/env';
 import routes from './routes';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
 import { sanitizeBody } from './middleware/validation';
+import { globalRateLimiter, webhookRateLimiter } from './middleware/rateLimit';
+import { handleRazorpayWebhook } from './controllers/orders';
 import { initializeGemini } from './services/gemini';
 
 const app = express();
@@ -32,15 +33,19 @@ app.use(cors({
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
 }));
 
-// Rate limiting
-const limiter = rateLimit({
-  windowMs: env.rateLimit.windowMs,
-  max: env.rateLimit.max,
-  message: { success: false, error: { code: 'RATE_LIMITED', message: 'Too many requests, please try again later' } },
-  standardHeaders: true,
-  legacyHeaders: false,
-});
-app.use(limiter);
+// Razorpay webhook MUST be mounted BEFORE express.json() and sanitizeBody
+// so HMAC-SHA256 verification runs against the exact raw request bytes (NFR-SEC-007).
+app.post(
+  '/api/orders/razorpay/webhook',
+  webhookRateLimiter,
+  express.raw({ type: 'application/json', limit: '2mb' }),
+  (req, res, next) => {
+    Promise.resolve(handleRazorpayWebhook(req, res)).catch(next);
+  }
+);
+
+// Rate limiting (skips webhook route)
+app.use(globalRateLimiter);
 
 // Body parsing
 app.use(express.json({ limit: '10mb' }));
@@ -71,6 +76,7 @@ app.use(errorHandler);
 // Start server
 async function start(): Promise<void> {
   try {
+    validateEnv();
     await connectDB();
     initializeGemini();
 

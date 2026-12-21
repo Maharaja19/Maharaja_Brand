@@ -1,5 +1,4 @@
 import { Router, Request, Response, NextFunction, RequestHandler } from 'express';
-import rateLimit from 'express-rate-limit';
 import {
   sendOTP,
   verifyOTP,
@@ -19,45 +18,19 @@ import {
   getCustomerById,
 } from '../controllers/auth';
 import { authenticateUser, authenticateAdmin, requirePermission } from '../middleware/auth';
+import { authRateLimiter, otpSendRateLimiter, otpVerifyRateLimiter } from '../middleware/rateLimit';
 
 const asyncHandler = (fn: (req: Request, res: Response, next: NextFunction) => Promise<void>): RequestHandler =>
   (req, res, next) => {
     Promise.resolve(fn(req, res, next)).catch(next);
   };
 
-const otpSendLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 10,
-  standardHeaders: true,
-  legacyHeaders: false,
-  skip: () => process.env.NODE_ENV === 'test',
-  message: { success: false, error: { code: 'RATE_LIMITED', message: 'Too many OTP requests, please try again later' } },
-});
-
-const otpVerifyLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 20,
-  standardHeaders: true,
-  legacyHeaders: false,
-  skip: () => process.env.NODE_ENV === 'test',
-  message: { success: false, error: { code: 'RATE_LIMITED', message: 'Too many verification attempts, please try again later' } },
-});
-
-const adminLoginLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 10,
-  standardHeaders: true,
-  legacyHeaders: false,
-  skip: () => process.env.NODE_ENV === 'test',
-  message: { success: false, error: { code: 'RATE_LIMITED', message: 'Too many login attempts, please try again later' } },
-});
-
 const router = Router();
 
 // Public routes
-router.post('/send-otp', otpSendLimiter, asyncHandler(sendOTP));
-router.post('/verify-otp', otpVerifyLimiter, asyncHandler(verifyOTP));
-router.post('/admin/login', adminLoginLimiter, asyncHandler(adminLogin));
+router.post('/send-otp', otpSendRateLimiter, asyncHandler(sendOTP));
+router.post('/verify-otp', otpVerifyRateLimiter, asyncHandler(verifyOTP));
+router.post('/admin/login', authRateLimiter, asyncHandler(adminLogin));
 router.post('/admin/logout', authenticateAdmin, asyncHandler(adminLogout));
 router.post('/refresh', asyncHandler(refreshToken));
 

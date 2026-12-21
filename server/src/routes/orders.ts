@@ -23,6 +23,7 @@ import {
   adminResolveModificationRequest,
 } from '../controllers/orders';
 import { authenticateUser, authenticateAdmin, requirePermission } from '../middleware/auth';
+import { paymentRateLimiter } from '../middleware/rateLimit';
 
 const asyncHandler = (fn: (req: Request, res: Response, next: NextFunction) => Promise<void>): RequestHandler =>
   (req, res, next) => {
@@ -51,9 +52,9 @@ router.post('/admin/:id/verify', authenticateAdmin, param('id').isMongoId(), bod
 router.delete('/admin/:id', authenticateAdmin, requirePermission('orders:cancel'), param('id').isMongoId(), body('reason').notEmpty(), validateRequest, asyncHandler(adminCancelOrder));
 
 // User routes
-router.post('/razorpay/create', authenticateUser, asyncHandler(createRazorpayOrderForCheckout));
-router.post('/razorpay/verify', authenticateUser, asyncHandler(verifyRazorpayPayment));
-router.post('/', authenticateUser, asyncHandler(placeOrder));
+router.post('/razorpay/create', paymentRateLimiter, authenticateUser, asyncHandler(createRazorpayOrderForCheckout));
+router.post('/razorpay/verify', paymentRateLimiter, authenticateUser, asyncHandler(verifyRazorpayPayment));
+router.post('/', paymentRateLimiter, authenticateUser, asyncHandler(placeOrder));
 router.get('/', authenticateUser, asyncHandler(getMyOrders));
 router.get('/:id', authenticateUser, param('id').isMongoId(), validateRequest, asyncHandler(getOrderDetails));
 router.post('/:id/modification-request', authenticateUser, param('id').isMongoId(), validateRequest, asyncHandler(requestOrderModification));

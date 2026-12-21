@@ -54,14 +54,32 @@ export interface VerifyPaymentParams {
   razorpaySignature: string;
 }
 
+function timingSafeHexEqual(expectedHex: string, receivedHex: string): boolean {
+  if (!expectedHex || !receivedHex || typeof receivedHex !== 'string') {
+    return false;
+  }
+  if (!/^[0-9a-fA-F]+$/.test(receivedHex) || receivedHex.length !== expectedHex.length) {
+    return false;
+  }
+  const a = Buffer.from(expectedHex, 'hex');
+  const b = Buffer.from(receivedHex, 'hex');
+  if (a.length !== b.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(a, b);
+}
+
 export function verifyPaymentSignature(params: VerifyPaymentParams): boolean {
   const { razorpayOrderId, razorpayPaymentId, razorpaySignature } = params;
+  if (!env.razorpay.keySecret || !razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
+    return false;
+  }
   const body = `${razorpayOrderId}|${razorpayPaymentId}`;
   const expectedSignature = crypto
     .createHmac('sha256', env.razorpay.keySecret)
     .update(body)
     .digest('hex');
-  return expectedSignature === razorpaySignature;
+  return timingSafeHexEqual(expectedSignature, razorpaySignature);
 }
 
 export interface RazorpayPayment {
@@ -91,10 +109,13 @@ export async function refundPayment(paymentId: string, amount?: number): Promise
   return razorpay.payments.refund(paymentId, amount ? { amount: amount * 100 } : {}) as unknown as { id: string; status: string };
 }
 
-export function verifyWebhookSignature(payload: string, signature: string): boolean {
+export function verifyWebhookSignature(payload: string | Buffer, signature: string): boolean {
+  if (!env.razorpay.webhookSecret || !signature) {
+    return false;
+  }
   const expectedSignature = crypto
     .createHmac('sha256', env.razorpay.webhookSecret)
     .update(payload)
     .digest('hex');
-  return expectedSignature === signature;
+  return timingSafeHexEqual(expectedSignature, signature);
 }

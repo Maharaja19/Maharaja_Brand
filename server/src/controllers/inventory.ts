@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { Types } from 'mongoose';
 import { StockLevelModel, InventoryMovementModel, ProductModel } from '../models';
 import { AppError } from '../middleware/errorHandler';
+import { recordAuditLog } from '../services/audit';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { adjustStock, getStockLevel, getLowStockVariants, getStockMovements, initializeStockLevel } from '../services/inventory';
 
@@ -103,6 +104,17 @@ export async function adjustStockLevel(req: AuthenticatedRequest, res: Response)
     referenceId,
     batchNumber,
     expiryDate: expiryDate ? new Date(expiryDate) : undefined,
+  });
+
+  await recordAuditLog({
+    actorId: req.admin!.id,
+    actorRole: 'admin',
+    actorName: req.admin!.name,
+    action: 'inventory.adjust',
+    resourceType: 'stock_level',
+    resourceId: variantId,
+    metadata: { productId, variantId, quantity: Math.abs(quantity), type, reason },
+    req,
   });
 
   res.json({ success: true, data: { message: 'Stock adjusted successfully' } });
